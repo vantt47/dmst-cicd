@@ -457,6 +457,31 @@ function enqueue(j: Job, work: (j: Job, log: (l: string) => void) => Promise<voi
 // Xóa log job cũ trên đĩa
 try { const fs = readdirSync(join(WORK, "jobs")).sort(); for (const f of fs.slice(0, Math.max(0, fs.length - 200))) rmSync(join(WORK, "jobs", f)); } catch {}
 
+// ---------------- Báo cáo lỗ hổng HIGH/CRITICAL (Trivy, chỉ báo, không chặn) ----------------
+// Mọi ảnh vừa build (cả ảnh không có bước chặn ở trên) được quét HIGH+CRITICAL, cả lỗ hổng chưa có bản vá. Ghi một dòng
+// "Trivy: CRITICAL=x HIGH=y" vào nhật ký build và lưu báo cáo JSON đầy đủ ở WORK/trivy/<job>-<service>.json (giữ 200 tệp mới nhất).
+// Quét lỗi (mạng, CSDL lỗ hổng...) chỉ cảnh báo: build vẫn tiếp tục.
+const TRIVY_DIR = join(WORK, "trivy");
+mkdirSync(TRIVY_DIR, { recursive: true });
+try { const fs = readdirSync(TRIVY_DIR).sort(); for (const f of fs.slice(0, Math.max(0, fs.length - 200))) rmSync(join(TRIVY_DIR, f)); } catch {}
+async function trivyBaoCao(j: Job, s: Service, ref: string, log: (l: string) => void) {
+  try {
+    const ten = `${j.id}-${s.key}.json`;
+    const r = await run(["docker", "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", "trivy-cache:/root/.cache",
+      "-v", `${TRIVY_DIR}:/out`, TRIVY_IMAGE, "image", "--quiet", "--scanners", "vuln", "--severity", "HIGH,CRITICAL",
+      "--format", "json", "--output", `/out/${ten}`, ref]);
+    if (r.code !== 0) { log(`⚠ Trivy (báo cáo HIGH/CRITICAL) lỗi mã ${r.code}, bỏ qua: ${r.out.trim().split("\n").slice(-2).join(" | ")}`); return; }
+    const d = JSON.parse(readFileSync(join(TRIVY_DIR, ten), "utf8"));
+    const dem = { CRITICAL: 0, HIGH: 0 } as Record<string, number>, coVa = { CRITICAL: 0, HIGH: 0 } as Record<string, number>;
+    for (const kq of d.Results ?? []) for (const v of kq.Vulnerabilities ?? []) {
+      if (!(v.Severity in dem)) continue;
+      dem[v.Severity]++;
+      if (v.FixedVersion) coVa[v.Severity]++;
+    }
+    log(`Trivy: CRITICAL=${dem.CRITICAL} HIGH=${dem.HIGH} (đã có bản vá: CRITICAL=${coVa.CRITICAL} HIGH=${coVa.HIGH}) · báo cáo ${join(TRIVY_DIR, ten)}`);
+  } catch (e: any) { log(`⚠ Trivy (báo cáo HIGH/CRITICAL) lỗi, bỏ qua: ${e?.message ?? e}`); }
+}
+
 // ---------------- Kiểm tra (CI) trước khi Build ----------------
 // Mỗi commit phải qua kiểm tra (checks.ts, giống ci.yml) thì mới Build được. Kết quả lưu WORK/checks/<id>.json (+ .log),
 // còn sau khi trang khởi động lại. Chạy lần lượt từng lượt (hàng đợi riêng, không chặn Deploy thẻ có sẵn).
@@ -566,6 +591,7 @@ async function buildJob(j: Job, log: (l: string) => void) {
       else if (r.code !== 0) { await run(["docker", "image", "rm", ref]); throw new Error(`Trivy: ${s.label} có lỗ hổng CRITICAL đã có bản vá (hoặc quét lỗi), không đẩy ảnh`); }
       else log(`Trivy: không có lỗ hổng CRITICAL đã có bản vá.`);
     }
+    await trivyBaoCao(j, s, ref, log); // đếm HIGH/CRITICAL mọi ảnh, lưu JSON; không bao giờ chặn build
     log(`Đẩy lên GHCR…`);
     await must(["docker", "push", ref], { onLine: (l) => { if (!/Waiting|Preparing|Layer already exists/.test(l)) log(l); } });
     j.tags[s.key] = tag;
