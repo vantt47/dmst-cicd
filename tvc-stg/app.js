@@ -318,7 +318,28 @@ function showJob(id) {
       const what = r.kind === "build" ? (r.deploy ? "Build & deploy " : "Build ") + esc(r.ref) + (r.sha ? " @" + esc(r.sha.slice(0, 7)) : "") : "Đổi bản " + esc(r.tag);
       $("#dlg-title").innerHTML = '<span class="pill ' + c + '">' + t + "</span><span>" + what + '</span><span class="muted light">· ' + esc(r.user) + "</span>";
       if (atEnd) b.scrollTop = b.scrollHeight;
-      if (r.status === "queued" || r.status === "running") jobTimer = setTimeout(tick, 1500);
+      const live = r.status === "queued" || r.status === "running";
+      const f = $("#dlg-foot");
+      if (live && !r.stoppedBy) {
+        if (!$("#dlg-foot [data-stop]")) {
+          f.innerHTML = '<span class="muted push-left">Việc treo hoặc đã lỗi mà chưa thoát? Dừng hẳn để giải phóng hàng đợi.</span>'
+            + '<button class="btn btn-sm btn-danger" data-stop>' + ICON.x + "Dừng</button>";
+          const sb = $("#dlg-foot [data-stop]");
+          let armed = null;
+          sb.onclick = async () => {
+            if (!armed) {
+              sb.innerHTML = ICON.x + "Bấm lần nữa để dừng";
+              armed = setTimeout(() => { armed = null; sb.innerHTML = ICON.x + "Dừng"; }, 4000);
+              return;
+            }
+            clearTimeout(armed);
+            sb.disabled = true;
+            try { await api("/api/stop", { id }); toast("Đã gửi lệnh dừng"); }
+            catch (e) { toast(e.message, true); sb.disabled = false; armed = null; sb.innerHTML = ICON.x + "Dừng"; }
+          };
+        }
+      } else f.innerHTML = r.stoppedBy ? '<span class="muted push-left">Đã dừng bởi ' + esc(r.stoppedBy) + "</span>" : "";
+      if (live) jobTimer = setTimeout(tick, 1500);
       else refresh();
     } catch (e) { $("#jl").insertAdjacentHTML("beforeend", '<span class="l-bad">' + esc(e.message) + "</span>\n"); }
   };

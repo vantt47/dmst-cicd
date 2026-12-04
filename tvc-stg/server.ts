@@ -32,6 +32,7 @@
 import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { pageHtml } from "./ui";
 import { newCheck, runCheck, type CheckRun } from "./kiem-tra";
 
@@ -79,9 +80,24 @@ const SERVICES = [
 const tagFor = (sha: string) => "stg-" + sha.slice(0, 7);
 
 // ---------------- Tiến trình con ----------------
-type RunOpts = { cwd?: string; env?: Record<string, string>; onLine?: (l: string) => void; quiet?: boolean; stdin?: ReadableStream<Uint8Array> | Blob | null };
+// Dừng job (nút "Dừng"): mỗi job build/deploy chạy trong một ngữ cảnh JobCtl (AsyncLocalStorage); mọi tiến trình con
+// job đó mở (docker, kubectl, git) được ghi lại để giết khi dừng. Sau khi dừng, lệnh mới trong job ném lỗi ngay, trừ lệnh
+// dọn dẹp ({ cleanup: true }, vd. trả app về 1 bản sau khi làm lại CSDL).
+type JobCtl = { procs: Set<ReturnType<typeof Bun.spawn>>; stopped: string | null; onStop: (msg: string) => void };
+const jobCtx = new AsyncLocalStorage<JobCtl>();
+function guard(cleanup = false) {
+  const c = jobCtx.getStore();
+  if (c?.stopped && !cleanup) throw new Error(c.stopped);
+}
+function track<T extends ReturnType<typeof Bun.spawn>>(p: T): T {
+  const c = jobCtx.getStore();
+  if (c) { c.procs.add(p); p.exited.finally(() => c.procs.delete(p)); }
+  return p;
+}
+type RunOpts = { cwd?: string; env?: Record<string, string>; onLine?: (l: string) => void; quiet?: boolean; stdin?: ReadableStream<Uint8Array> | Blob | null; cleanup?: boolean };
 async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: number; out: string }> {
-  const p = Bun.spawn(cmd, { cwd: o.cwd, env: { ...E, KUBECONFIG, ...o.env }, stdin: (o.stdin as any) ?? "ignore", stdout: "pipe", stderr: "pipe" });
+  guard(o.cleanup);
+  const p = track(Bun.spawn(cmd, { cwd: o.cwd, env: { ...E, KUBECONFIG, ...o.env }, stdin: (o.stdin as any) ?? "ignore", stdout: "pipe", stderr: "pipe" }));
   let out = "";
   const pump = async (s: ReadableStream<Uint8Array>) => {
     const dec = new TextDecoder();
@@ -111,7 +127,8 @@ const kcMust = (args: string[], o: RunOpts = {}) => must(["kubectl", "-n", NS, .
 
 // Ống dẫn a | b, trả lỗi của bên nào hỏng
 async function pipe(a: string[], b: string[], log: (l: string) => void) {
-  const pa = Bun.spawn(a, { stdout: "pipe", stderr: "pipe" });
+  guard();
+  const pa = track(Bun.spawn(a, { stdout: "pipe", stderr: "pipe" }));
   const r = await run(b, { stdin: pa.stdout, onLine: log });
   const ca = await pa.exited;
   if (ca !== 0) throw new Error(`${a.slice(0, 2).join(" ")} lỗi (mã ${ca}): ${(await new Response(pa.stderr).text()).trim().slice(-300)}`);
@@ -362,9 +379,11 @@ type Job = {
   status: "queued" | "running" | "ok" | "failed";
   created: string; started?: string; ended?: string; error?: string;
   bao?: { tu: string | null; den: string | null };
+  stoppedBy?: string;
   log: string[];
 };
 const jobs: Job[] = [];
+const jobCtls = new Map<string, JobCtl>();
 let queue: Promise<void> = Promise.resolve();
 const jobFile = (j: Job) => join(WORK, "jobs", `${j.id}.log`);
 function jobLog(j: Job, line: string) {
@@ -376,11 +395,25 @@ function jobLog(j: Job, line: string) {
 function enqueue(j: Job, work: (j: Job, log: (l: string) => void) => Promise<void>) {
   jobs.unshift(j);
   jobs.splice(30);
+  let stopNow: (msg: string) => void = () => {};
+  const stopP = new Promise<never>((_, rej) => (stopNow = (msg) => rej(new Error(msg))));
+  stopP.catch(() => {});
+  const ctl: JobCtl = { procs: new Set(), stopped: null, onStop: (msg) => stopNow(msg) };
+  jobCtls.set(j.id, ctl);
   queue = queue.then(async () => {
     const log = (l: string) => jobLog(j, l);
+    if (ctl.stopped) {
+      j.status = "failed"; j.error = ctl.stopped; j.ended = new Date().toISOString();
+      log("✘ " + j.error + " (trước khi chạy)");
+      jobCtls.delete(j.id);
+      if (restartPending && !busyJobs()) exitForUpdate();
+      return;
+    }
     j.status = "running"; j.started = new Date().toISOString();
-    try { await work(j, log); j.status = "ok"; log("✔ Xong."); }
-    catch (e: any) { j.status = "failed"; j.error = String(e?.message ?? e); log("✘ " + j.error); }
+    // Đua với stopP: bấm Dừng thì hàng đợi đi tiếp ngay cả khi bước đang chạy không phải tiến trình con (fetch, chờ).
+    try { await jobCtx.run(ctl, () => Promise.race([work(j, log), stopP])); j.status = "ok"; log("✔ Xong."); }
+    catch (e: any) { j.status = "failed"; j.error = ctl.stopped ?? String(e?.message ?? e); log("✘ " + j.error); }
+    jobCtls.delete(j.id);
     j.ended = new Date().toISOString();
     cumCache = null;
     await baoKetThuc(j, log);
@@ -463,7 +496,8 @@ async function deployJob(j: Job, log: (l: string) => void) {
 
 const psql = (sql: string, extra: string[] = []) => ["exec", "-i", "db-0", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q", "-U", DB_USER, "-d", DB_NAME, ...extra, ...(sql ? ["-c", sql] : [])];
 async function napTep(sha: string, path: string, extra: string[], log: (l: string) => void) {
-  const body = Bun.spawn(["git", "-C", REPO, "show", `${sha}:${path}`], { stdout: "pipe", stderr: "pipe" });
+  guard();
+  const body = track(Bun.spawn(["git", "-C", REPO, "show", `${sha}:${path}`], { stdout: "pipe", stderr: "pipe" }));
   const r = await kc(psql("", [...extra, "-f", "-"]), { stdin: body.stdout, onLine: (l) => { if (!/^(INSERT|UPDATE|CREATE|ALTER|COMMENT|DO|SET)\b/.test(l)) log(l); } });
   if ((await body.exited) !== 0) throw new Error(`git show ${path} lỗi`);
   if (r.code !== 0) throw new Error(`Nạp ${path} lỗi (mã ${r.code}): ${r.out.trim().split("\n").slice(-3).join(" | ")}`);
@@ -520,7 +554,7 @@ async function trienKhai(j: Job, b: Build, log: (l: string) => void) {
     try {
       await lamLaiCsdl(b.sha, log);
       log("CSDL đã làm lại: database mới, schema.sql + migration + seed.sql.");
-    } finally { await kcMust(["scale", "deploy/app", "--replicas=1"]); }
+    } finally { await kcMust(["scale", "deploy/app", "--replicas=1"], { cleanup: true }); }
   } else if (seedDoi) {
     log(`══ seed.sql đổi → nạp lại seed.sql (idempotent, một transaction)`);
     await napTep(b.sha, "database/seed.sql", ["-1"], log);
@@ -542,6 +576,7 @@ async function trienKhai(j: Job, b: Build, log: (l: string) => void) {
   let h = { ok: false, code: 0, text: "" };
   for (let lan = 0; lan < 6 && !h.ok; lan++) {
     if (lan) await Bun.sleep(5000);
+    guard();
     h = await fetch(`${SITE}/health`, { signal: AbortSignal.timeout(10_000) }).then(async (x) => ({ ok: x.ok, code: x.status, text: (await x.text()).slice(0, 200) }), (e) => ({ ok: false, code: 0, text: String(e?.message ?? e) }));
   }
   if (!h.ok) throw new Error(`Đã đổi bản nhưng ${SITE}/health không ok: ${h.code} ${h.text}`);
@@ -778,6 +813,26 @@ const server = Bun.serve({
         enqueue(j, deployJob);
         console.log(`${j.created} [${who}] đổi bản ${tag}${j.resetDb ? " (làm lại CSDL)" : ""}`);
         return json({ ok: true, id: j.id });
+      }
+      if (p === "/api/stop") {
+        const j = jobs.find((x) => x.id === String(body.id ?? ""));
+        if (!j) return json({ error: "Không có job" }, 404);
+        const ctl = jobCtls.get(j.id);
+        if (!ctl || (j.status !== "queued" && j.status !== "running")) return json({ error: "Job đã kết thúc" }, 409);
+        if (ctl.stopped) return json({ ok: true, already: true });
+        const msg = `Đã dừng bởi ${who}`;
+        ctl.stopped = msg;
+        j.stoppedBy = who;
+        if (j.status === "running") {
+          jobLog(j, "");
+          jobLog(j, `■ ${who} bấm Dừng: giết ${ctl.procs.size} tiến trình đang chạy (docker/kubectl/git).`);
+          if (j.deploy) jobLog(j, "⚠ Staging có thể đang dở (CSDL/ảnh mới một phần). Kiểm tra trạng thái cụm, cần thì Build lại hoặc Đổi bản.");
+          for (const pr of ctl.procs) { try { pr.kill(); } catch {} }
+          ctl.onStop(msg);
+        }
+        cumCache = null;
+        console.log(`${new Date().toISOString()} [${who}] dừng job ${j.id} (${j.status})`);
+        return json({ ok: true });
       }
       if (p === "/api/restart") {
         const s = SERVICES.find((x) => x.key === body.svc && x.restart);
