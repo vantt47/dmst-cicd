@@ -2,8 +2,9 @@
 //   Build: dựng ảnh app (Dockerfile.uat của commit, ngữ cảnh `git archive <sha>`) và ảnh db (Dockerfile.db của commit nếu
 //          có, không thì platform/ci/tvc/Dockerfile.db), thẻ stg-<sha7>, push GHCR (đã có trên GHCR thì bỏ qua dựng).
 //   Triển khai: CSDL trước, app sau.
-//     - database/schema.sql khác CSDL đang chạy → LÀM LẠI CSDL (xoá schema public, chạy schema.sql + seed.sql; mất dữ liệu
-//       staging), chỉ khi job có opts.resetDb. Chỉ seed.sql đổi → nạp lại seed.sql (idempotent) trong một transaction.
+//     - LÀM LẠI CSDL (xoá database cũ, tạo database mới, chạy schema.sql + migration database/YYYYMMDD_*.sql,
+//       database/migrations/*.sql + seed.sql; mất dữ liệu staging): lượt bấm tay có opts.resetDb luôn làm lại; schema.sql
+//       khác CSDL đang chạy thì bắt buộc opts.resetDb (lượt tự động chỉ làm lại trong trường hợp này). Chỉ seed.sql đổi → nạp lại seed.sql (idempotent) trong một transaction.
 //       Băm git blob của hai tệp ghi ở annotation dmst-cicd/schema, dmst-cicd/seed của StatefulSet db.
 //     - `kubectl set image` Deployment app → chờ rollout; không lành thì `rollout undo`; kiểm <site>/health.
 //   Đổi bản: chạy lại một thẻ đã dựng (quay lui). Khác schema với CSDL đang chạy thì phải chọn làm lại CSDL.
@@ -313,6 +314,25 @@ export class K8sImageAdapter implements EnvAdapter {
       if (r.code !== 0) throw new Error(`Nạp ${path} lỗi (mã ${r.code}): ${r.out.trim().split("\n").slice(-3).join(" | ")}`);
     }, [["git", "show", `${sha}:${path}`], ["kubectl", "-n", this.cfg.ns, ...cmd]]);
   }
+  // Tệp migration tăng dần của commit: database/YYYYMMDD_*.sql hoặc database/migrations/*.sql, theo thứ tự tên.
+  private async migrationsOf(sha: string) {
+    const r = await run(["git", "-C", this.repo.dir, "ls-tree", "-r", "--name-only", sha, "--", "database/"], { quiet: true });
+    return r.out.split(/\r?\n/).map((x) => x.trim())
+      .filter((f) => /^database\/(\d{8}_[^/]*|migrations\/[^/]+)\.sql$/i.test(f))
+      .sort((a, b) => a.split("/").pop()!.localeCompare(b.split("/").pop()!));
+  }
+  // Làm lại CSDL: xoá hẳn database cũ, tạo database mới, chạy schema.sql → migration → seed.sql.
+  private async lamLaiCsdl(sha: string, log: Log) {
+    const { dbUser, dbName } = this.cfg, qi = (x: string) => `"${x.replace(/"/g, '""')}"`;
+    const admin = (sql: string) => ["exec", "-i", "db-0", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q", "-U", dbUser, "-d", "postgres", "-c", sql];
+    await this.kw(log, `xoá database ${dbName}`, admin(`DROP DATABASE IF EXISTS ${qi(dbName)} WITH (FORCE)`));
+    await this.kw(log, `tạo database ${dbName} mới`, admin(`CREATE DATABASE ${qi(dbName)} OWNER ${qi(dbUser)}`));
+    await this.napTep(sha, "database/schema.sql", [], log);
+    const mig = await this.migrationsOf(sha);
+    log(mig.length ? `chạy ${mig.length} migration: ${mig.join(", ")}` : "không có tệp migration (database/YYYYMMDD_*.sql, database/migrations/*.sql).");
+    for (const f of mig) await this.napTep(sha, f, [], log);
+    await this.napTep(sha, "database/seed.sql", [], log);
+  }
   private psql = (sql: string, extra: string[] = []) =>
     ["exec", "-i", "db-0", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q", "-U", this.cfg.dbUser, "-d", this.cfg.dbName, ...extra, ...(sql ? ["-c", sql] : [])];
 
@@ -330,6 +350,8 @@ export class K8sImageAdapter implements EnvAdapter {
     if (schemaDoi && !resetDb)
       throw new Error(`database/schema.sql của ${b.tag} khác CSDL đang chạy${truoc.schema ? "" : " (chưa ghi băm)"}. Dự án không có migration: phải chọn "Làm lại CSDL" (mất dữ liệu staging).`);
     const seedDoi = truoc.seed !== b.seed;
+    // Lượt bấm tay có chọn "Làm lại CSDL" luôn làm lại; lượt tự động (push) chỉ làm lại khi schema.sql đổi.
+    const lamLai = schemaDoi || (resetDb && !j.auto);
     // Ảnh db chỉ dùng khi volume trống (lần đầu); chỉ đổi khi schema/seed đổi để khỏi khởi động lại Postgres mỗi lượt.
     if (schemaDoi || seedDoi) {
       log(`══ StatefulSet db → ${db}`);
@@ -337,14 +359,12 @@ export class K8sImageAdapter implements EnvAdapter {
       if (!PREVIEW) await this.kcMust(["rollout", "status", "sts/db", "--timeout=300s"], { onLine: log });
     }
     if (!PREVIEW) await this.kcMust(["wait", "--for=condition=Ready", "pod/db-0", "--timeout=180s"], { onLine: log });
-    if (schemaDoi) {
-      log(`══ LÀM LẠI CSDL ${dbName}: xoá schema public, chạy schema.sql + seed.sql của ${b.sha.slice(0, 7)}`);
+    if (lamLai) {
+      log(`══ LÀM LẠI CSDL ${dbName}${schemaDoi ? " (schema.sql đổi)" : " (theo yêu cầu)"}: xoá database cũ, tạo mới, chạy schema.sql + migration + seed.sql của ${b.sha.slice(0, 7)}`);
       await this.kw(log, "scale deploy/app về 0", ["scale", "deploy/app", "--replicas=0"]);
       try {
-        await this.kw(log, "xoá schema public", this.psql(`DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public AUTHORIZATION ${dbUser};`));
-        await this.napTep(b.sha, "database/schema.sql", [], log);
-        await this.napTep(b.sha, "database/seed.sql", [], log);
-        log("CSDL đã làm lại từ schema.sql + seed.sql.");
+        await this.lamLaiCsdl(b.sha, log);
+        log("CSDL đã làm lại: database mới, schema.sql + migration + seed.sql.");
       } finally { await this.kw(log, "scale deploy/app về 1", ["scale", "deploy/app", "--replicas=1"]); }
     } else if (seedDoi) {
       log(`══ seed.sql đổi → nạp lại seed.sql (idempotent, một transaction)`);
@@ -364,7 +384,7 @@ export class K8sImageAdapter implements EnvAdapter {
       log("⚠ Rollout không lành, quay lui Deployment app về bản trước…");
       await act(log, "rollout undo deploy/app", () => this.kc(["rollout", "undo", "deploy/app"], { onLine: log }));
       if (truoc.sha) await this.kc(["annotate", "--overwrite", "deploy/app", `${A}/sha=${truoc.sha}`]);
-      throw new Error(`Rollout ${b.tag} không lành sau 5 phút, đã rollout undo về ${truoc.tag}.${schemaDoi ? " CSDL đã làm lại theo schema mới, bản cũ có thể lỗi." : ""}`);
+      throw new Error(`Rollout ${b.tag} không lành sau 5 phút, đã rollout undo về ${truoc.tag}.${lamLai ? " CSDL đã làm lại theo schema mới, bản cũ có thể lỗi." : ""}`);
     }
     let h = { ok: false, code: 0, text: "" };
     for (let lan = 0; lan < 6 && !h.ok; lan++) {
@@ -373,7 +393,7 @@ export class K8sImageAdapter implements EnvAdapter {
     }
     if (!h.ok) throw new Error(`Đã đổi bản nhưng ${site}/health không ok: ${h.code} ${h.text}`);
     log(`${site}/health: ok.`);
-    appendFileSync(this.HIST, `${now}\t${b.tag}\t${schemaDoi ? "lam-lai" : seedDoi ? "nap-seed" : "giu"}\t${j.user}\n`);
+    appendFileSync(this.HIST, `${now}\t${b.tag}\t${lamLai ? "lam-lai" : seedDoi ? "nap-seed" : "giu"}\t${j.user}\n`);
     this.cumCache = null;
   }
 }

@@ -71,9 +71,11 @@ Trang CI/CD staging cho thi-vien-chuc (KHCN-Thanh-Hoa/thi-vien-chuc): https://st
   `rollout undo`) + kiểm `/health`.
 - **CSDL** (dự án không có migration, `schema.sql` là DDL đầy đủ): băm git của `schema.sql`/`seed.sql` đang chạy ghi ở
   annotation `dmst-cicd/schema`, `dmst-cicd/seed` của StatefulSet `db`.
-  - `schema.sql` đổi → **làm lại CSDL**: dừng app, `DROP SCHEMA public CASCADE`, chạy `schema.sql` + `seed.sql`
-    (mất dữ liệu staging). Bấm tay phải bật "Làm lại CSDL"; lượt tự động được phép khi `AUTO_RESET_DB=1` (mặc định),
-    `AUTO_RESET_DB=0` thì lượt tự động dừng lại chờ người quyết.
+  - **Làm lại CSDL**: dừng app, `DROP DATABASE … WITH (FORCE)` + `CREATE DATABASE` (database mới), chạy `schema.sql`
+    → migration (`database/YYYYMMDD_*.sql`, `database/migrations/*.sql`, theo thứ tự tên) → `seed.sql` (mất dữ liệu
+    staging). Bấm tay có bật "Làm lại CSDL" thì luôn làm lại (kể cả khi `schema.sql` không đổi); `schema.sql` đổi thì
+    bắt buộc bật. Lượt tự động chỉ làm lại khi `schema.sql` đổi và `AUTO_RESET_DB=1` (mặc định), `AUTO_RESET_DB=0`
+    thì lượt tự động dừng lại chờ người quyết.
   - chỉ `seed.sql` đổi → nạp lại `seed.sql` trong một transaction (seed phải idempotent).
 - **Đổi bản**: chạy lại một thẻ đã dựng (danh sách `builds.json`), khác schema thì phải chọn làm lại CSDL.
 - Manifest gốc (namespace, Deployment `app`, StatefulSet `db`, Ingress, quota, bí mật tạo tay) nằm ở `deploy/k8s/` của

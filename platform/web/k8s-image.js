@@ -59,7 +59,7 @@ function toast(msg, bad) {
   $("#b-bypass").closest("label").lastElementChild.textContent = "Bỏ qua chặn CI (khẩn cấp)";
   $("#b-only").closest("label").lastElementChild.textContent = "Chỉ build, không triển khai";
   $("#b-bypass").closest("label").insertAdjacentHTML("beforebegin",
-    '<label class="switch" title="Xoá toàn bộ dữ liệu staging, chạy lại schema.sql + seed.sql. Bắt buộc khi schema.sql đổi (dự án không có migration)."><input type="checkbox" id="b-reset"><span class="track"></span><span>Làm lại CSDL</span></label>');
+    '<label class="switch" title="Xoá database cũ, tạo database mới, chạy schema.sql + migration (database/YYYYMMDD_*.sql, database/migrations/*.sql) + seed.sql. Mất toàn bộ dữ liệu staging. Bắt buộc khi schema.sql đổi."><input type="checkbox" id="b-reset"><span class="track"></span><span>Làm lại CSDL</span></label>');
   $("#build-panel .panel-b").insertAdjacentHTML("beforebegin", '<div class="auto-note note-in-panel" id="auto-note"></div>');
   const sp = $("#services").closest(".panel");
   $(".panel-h h2", sp).textContent = "Cụm staging";
@@ -359,8 +359,8 @@ $("#b-go").onclick = async () => {
     "Build ảnh app + db từ <code>" + esc(ref) + "</code> @<code>" + esc(sha.slice(0, 7)) + "</code>" + (passed ? " (đã qua kiểm tra)" : "")
     + (bypass ? ' <b class="txt-bad">BỎ QUA CHẶN CI</b>' : "")
     + (only ? ", chỉ đẩy ảnh lên GHCR." : " rồi triển khai lên " + esc(ENV)
-      + (resetDb && CK.schemaDoi ? ' và <b class="txt-bad">LÀM LẠI CSDL</b> (xoá toàn bộ dữ liệu staging, nạp lại dữ liệu mẫu).' : resetDb ? " (chỉ làm lại CSDL nếu schema.sql đổi)." : ".")),
-    only ? "Build" : "Build & deploy", !only && resetDb && !!CK.schemaDoi);
+      + (resetDb ? ' và <b class="txt-bad">LÀM LẠI CSDL</b> (xoá database cũ, tạo database mới, chạy schema.sql + migration + seed.sql; mất toàn bộ dữ liệu staging).' : ".")),
+    only ? "Build" : "Build & deploy", !only && resetDb);
   if (!ok) return;
   $("#b-go").disabled = true;
   try { const r = await api("/api/build", { ref, sha, deploy: !only, bypass, reason, opts: { resetDb } }); await refresh(); showJob(r.id); }
@@ -420,7 +420,7 @@ $("#pick-tag").onclick = async () => {
   let sel = null;
   openDlg("Đổi bản · ảnh đã dựng",
     '<div class="taglist" id="tg-list"><div class="empty">Đang tải…</div></div>'
-    + '<label class="switch mt-12"><input type="checkbox" id="tg-reset"><span class="track"></span><span>Làm lại CSDL (bắt buộc khi schema.sql khác CSDL đang chạy, mất dữ liệu staging)</span></label>',
+    + '<label class="switch mt-12"><input type="checkbox" id="tg-reset"><span class="track"></span><span>Làm lại CSDL (xoá database cũ, tạo mới, chạy schema.sql + migration + seed.sql; bắt buộc khi schema.sql khác CSDL đang chạy, mất dữ liệu staging)</span></label>',
     '<button class="btn" data-a="no">Hủy</button><button class="btn btn-primary" data-a="go" disabled>Triển khai</button>');
   const go = $('#dlg-foot [data-a="go"]');
   $('#dlg-foot [data-a="no"]').onclick = closeDlg;
@@ -439,7 +439,7 @@ $("#pick-tag").onclick = async () => {
   go.onclick = async () => {
     const resetDb = $("#tg-reset").checked;
     if (sel.khacSchema && !resetDb) return toast("Bản này khác schema CSDL đang chạy: phải chọn Làm lại CSDL", true);
-    const ok = await confirmBox("Đổi bản", "Triển khai <code>" + esc(sel.tag) + "</code> lên " + esc(ENV) + (resetDb && sel.khacSchema ? ' và <b class="txt-bad">LÀM LẠI CSDL</b>' : "") + "?", "Triển khai", resetDb && sel.khacSchema);
+    const ok = await confirmBox("Đổi bản", "Triển khai <code>" + esc(sel.tag) + "</code> lên " + esc(ENV) + (resetDb ? ' và <b class="txt-bad">LÀM LẠI CSDL</b> (xoá database cũ, tạo mới, chạy schema.sql + migration + seed.sql)' : "") + "?", "Triển khai", resetDb);
     if (!ok) return;
     try { const r = await api("/api/deploy", { tag: sel.tag, opts: { resetDb } }); await refresh(); showJob(r.id); }
     catch (e) { toast(e.message, true); }

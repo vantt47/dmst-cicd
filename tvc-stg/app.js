@@ -287,8 +287,8 @@ $("#b-go").onclick = async () => {
     "Build ảnh app + db từ <code>" + esc(ref) + "</code> @<code>" + esc(sha.slice(0, 7)) + "</code>" + (passed ? " (đã qua kiểm tra)" : "")
     + (bypass ? ' <b style="color:#c0392b">BỎ QUA CHẶN CI</b>' : "")
     + (only ? ", chỉ đẩy ảnh lên GHCR." : " rồi triển khai lên staging"
-      + (resetDb && CK.schemaDoi ? ' và <b style="color:#c0392b">LÀM LẠI CSDL</b> (xoá toàn bộ dữ liệu staging, nạp lại dữ liệu mẫu).' : resetDb ? " (chỉ làm lại CSDL nếu schema.sql đổi)." : ".")),
-    only ? "Build" : "Build & deploy", !only && resetDb && !!CK.schemaDoi);
+      + (resetDb ? ' và <b style="color:#c0392b">LÀM LẠI CSDL</b> (xoá database cũ, tạo database mới, chạy schema.sql + migration + seed.sql; mất toàn bộ dữ liệu staging).' : ".")),
+    only ? "Build" : "Build & deploy", !only && resetDb);
   if (!ok) return;
   $("#b-go").disabled = true;
   try { const r = await api("/api/build", { ref, sha, deploy: !only, bypass, resetDb }); await refresh(); showJob(r.id); }
@@ -344,7 +344,7 @@ $("#pick-tag").onclick = async () => {
   let sel = null;
   openDlg("Đổi bản · ảnh đã dựng",
     '<div class="taglist" id="tg-list"><div class="empty">Đang tải…</div></div>'
-    + '<label class="switch" style="margin-top:12px"><input type="checkbox" id="tg-reset"><span class="track"></span><span>Làm lại CSDL (bắt buộc khi schema.sql khác CSDL đang chạy, mất dữ liệu staging)</span></label>',
+    + '<label class="switch" style="margin-top:12px"><input type="checkbox" id="tg-reset"><span class="track"></span><span>Làm lại CSDL (xoá database cũ, tạo mới, chạy schema.sql + migration + seed.sql; bắt buộc khi schema.sql khác CSDL đang chạy, mất dữ liệu staging)</span></label>',
     '<button class="btn" data-a="no">Hủy</button><button class="btn btn-primary" data-a="go" disabled>Triển khai</button>');
   const go = $('#dlg-foot [data-a="go"]');
   $('#dlg-foot [data-a="no"]').onclick = closeDlg;
@@ -363,7 +363,7 @@ $("#pick-tag").onclick = async () => {
   go.onclick = async () => {
     const resetDb = $("#tg-reset").checked;
     if (sel.khacSchema && !resetDb) return toast("Bản này khác schema CSDL đang chạy: phải chọn Làm lại CSDL", true);
-    const ok = await confirmBox("Đổi bản", "Triển khai <code>" + esc(sel.tag) + "</code> lên staging" + (resetDb && sel.khacSchema ? ' và <b style="color:#c0392b">LÀM LẠI CSDL</b>' : "") + "?", "Triển khai", resetDb && sel.khacSchema);
+    const ok = await confirmBox("Đổi bản", "Triển khai <code>" + esc(sel.tag) + "</code> lên staging" + (resetDb ? ' và <b style="color:#c0392b">LÀM LẠI CSDL</b> (xoá database cũ, tạo mới, chạy schema.sql + migration + seed.sql)' : "") + "?", "Triển khai", resetDb);
     if (!ok) return;
     try { const r = await api("/api/deploy", { tag: sel.tag, resetDb }); await refresh(); showJob(r.id); }
     catch (e) { toast(e.message, true); }

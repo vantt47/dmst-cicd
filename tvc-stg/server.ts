@@ -469,6 +469,30 @@ async function napTep(sha: string, path: string, extra: string[], log: (l: strin
   if (r.code !== 0) throw new Error(`Nạp ${path} lỗi (mã ${r.code}): ${r.out.trim().split("\n").slice(-3).join(" | ")}`);
 }
 
+// Tệp migration tăng dần của commit: database/YYYYMMDD_*.sql hoặc database/migrations/*.sql, theo thứ tự tên.
+async function migrationsOf(sha: string) {
+  const r = await run(["git", "-C", REPO, "ls-tree", "-r", "--name-only", sha, "--", "database/"], { quiet: true });
+  return r.out.split(/\r?\n/).map((x) => x.trim())
+    .filter((f) => /^database\/(\d{8}_[^/]*|migrations\/[^/]+)\.sql$/i.test(f))
+    .sort((a, b) => a.split("/").pop()!.localeCompare(b.split("/").pop()!));
+}
+// Làm lại CSDL: xoá hẳn database cũ, tạo database mới, chạy schema.sql → migration → seed.sql.
+async function lamLaiCsdl(sha: string, log: (l: string) => void) {
+  const qi = (x: string) => `"${x.replace(/"/g, '""')}"`;
+  const admin = (sql: string) => ["exec", "-i", "db-0", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q", "-U", DB_USER, "-d", "postgres", "-c", sql];
+  log(`xoá database ${DB_NAME}…`);
+  await kcMust(admin(`DROP DATABASE IF EXISTS ${qi(DB_NAME)} WITH (FORCE)`), { onLine: log });
+  log(`tạo database ${DB_NAME} mới…`);
+  await kcMust(admin(`CREATE DATABASE ${qi(DB_NAME)} OWNER ${qi(DB_USER)}`), { onLine: log });
+  log("chạy database/schema.sql…");
+  await napTep(sha, "database/schema.sql", [], log);
+  const mig = await migrationsOf(sha);
+  log(mig.length ? `chạy ${mig.length} migration: ${mig.join(", ")}` : "không có tệp migration (database/YYYYMMDD_*.sql, database/migrations/*.sql).");
+  for (const f of mig) await napTep(sha, f, [], log);
+  log("chạy database/seed.sql…");
+  await napTep(sha, "database/seed.sql", [], log);
+}
+
 async function trienKhai(j: Job, b: Build, log: (l: string) => void) {
   const truoc = await cumStaging(true);
   if (!truoc.ok) throw new Error(truoc.error ?? "Không đọc được trạng thái cụm");
@@ -481,6 +505,8 @@ async function trienKhai(j: Job, b: Build, log: (l: string) => void) {
   if (schemaDoi && !j.resetDb)
     throw new Error(`database/schema.sql của ${b.tag} khác CSDL đang chạy${truoc.schema ? "" : " (chưa ghi băm)"}. Dự án không có migration: phải chọn "Làm lại CSDL" (mất dữ liệu staging).`);
   const seedDoi = truoc.seed !== b.seed;
+  // Làm lại CSDL: lượt bấm tay có chọn "Làm lại CSDL" luôn làm lại; lượt tự động (push) chỉ làm lại khi schema.sql đổi.
+  const lamLai = schemaDoi || (j.resetDb && !j.auto);
   // Ảnh db chỉ dùng khi volume trống (lần đầu); chỉ đổi khi schema/seed đổi để khỏi khởi động lại Postgres mỗi lượt.
   if (schemaDoi || seedDoi) {
     log(`══ StatefulSet db → ${db}`);
@@ -488,14 +514,12 @@ async function trienKhai(j: Job, b: Build, log: (l: string) => void) {
     await kcMust(["rollout", "status", "sts/db", "--timeout=300s"], { onLine: log });
   }
   await kcMust(["wait", "--for=condition=Ready", "pod/db-0", "--timeout=180s"], { onLine: log });
-  if (schemaDoi) {
-    log(`══ LÀM LẠI CSDL ${DB_NAME}: xoá schema public, chạy schema.sql + seed.sql của ${b.sha.slice(0, 7)}`);
+  if (lamLai) {
+    log(`══ LÀM LẠI CSDL ${DB_NAME}${schemaDoi ? " (schema.sql đổi)" : " (theo yêu cầu)"}: xoá database cũ, tạo mới, chạy schema.sql + migration + seed.sql của ${b.sha.slice(0, 7)}`);
     await kcMust(["scale", "deploy/app", "--replicas=0"]);
     try {
-      await kcMust(psql(`DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public AUTHORIZATION ${DB_USER};`));
-      await napTep(b.sha, "database/schema.sql", [], log);
-      await napTep(b.sha, "database/seed.sql", [], log);
-      log("CSDL đã làm lại từ schema.sql + seed.sql.");
+      await lamLaiCsdl(b.sha, log);
+      log("CSDL đã làm lại: database mới, schema.sql + migration + seed.sql.");
     } finally { await kcMust(["scale", "deploy/app", "--replicas=1"]); }
   } else if (seedDoi) {
     log(`══ seed.sql đổi → nạp lại seed.sql (idempotent, một transaction)`);
@@ -513,7 +537,7 @@ async function trienKhai(j: Job, b: Build, log: (l: string) => void) {
     log("⚠ Rollout không lành, quay lui Deployment app về bản trước…");
     await kc(["rollout", "undo", "deploy/app"], { onLine: log });
     if (truoc.sha) await kc(["annotate", "--overwrite", "deploy/app", `${ANN}/sha=${truoc.sha}`]);
-    throw new Error(`Rollout ${b.tag} không lành sau 5 phút, đã rollout undo về ${truoc.tag}.${schemaDoi ? " CSDL đã làm lại theo schema mới, bản cũ có thể lỗi." : ""}`);
+    throw new Error(`Rollout ${b.tag} không lành sau 5 phút, đã rollout undo về ${truoc.tag}.${lamLai ? " CSDL đã làm lại theo schema mới, bản cũ có thể lỗi." : ""}`);
   }
   let h = { ok: false, code: 0, text: "" };
   for (let lan = 0; lan < 6 && !h.ok; lan++) {

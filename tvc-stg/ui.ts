@@ -54,7 +54,7 @@ export function pageHtml(o: { user?: string; error?: string; name?: string } & P
           <div class="ci" id="b-ci"><div class="ci-head"><span class="muted">Đang tải…</span></div></div></div>
         <div class="build-foot">
           <label class="switch"><input type="checkbox" id="b-only"><span class="track"></span><span>Chỉ build, không triển khai</span></label>
-          <label class="switch" title="Xoá toàn bộ dữ liệu staging, chạy lại schema.sql + seed.sql. Bắt buộc khi schema.sql đổi (dự án không có migration)."><input type="checkbox" id="b-reset"><span class="track"></span><span>Làm lại CSDL</span></label>
+          <label class="switch" title="Xoá database cũ, tạo database mới, chạy schema.sql + migration (database/YYYYMMDD_*.sql, database/migrations/*.sql) + seed.sql. Mất toàn bộ dữ liệu staging. Bắt buộc khi schema.sql đổi."><input type="checkbox" id="b-reset"><span class="track"></span><span>Làm lại CSDL</span></label>
           <label class="switch" title="Khẩn cấp: CI chưa đạt vẫn build/triển khai. Được ghi vào log."><input type="checkbox" id="b-bypass"><span class="track"></span><span>Bỏ qua chặn CI (khẩn cấp)</span></label>
           <button class="btn btn-primary" id="b-go" disabled title="Commit phải qua kiểm tra (CI) trước"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Build &amp; deploy</button>
         </div>
