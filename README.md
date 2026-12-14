@@ -86,6 +86,38 @@ Trang CI/CD staging cho thi-vien-chuc (KHCN-Thanh-Hoa/thi-vien-chuc): https://st
 powershell -ExecutionPolicy Bypass -File tvc-stg\start.ps1 -Install
 ```
 
+## thuy-san-stg
+
+Trang CI/CD staging cho ql-thuy-san (KHCN-Thanh-Hoa/ql-thuy-san, Seafoods/TOMI): https://stg-deploy-thuy-san.dmst.vn
+→ staging https://stg-thuy-san.dmst.vn (namespace `stg-thuy-san` trên cụm k3s staging chung, pod api/web trên `tt-dmst-03`).
+
+- Chạy trên PC quản trị (Windows, Bun, Docker Desktop, kubectl + `C:\Users\Admin\.kube\tmdt-staging.yaml` qua Tailscale,
+  SSH alias `DMST_03` có `sudo -n k3s`, cloudflared), cổng 8104, thư mục làm việc `D:\DMST\thuy-san-stg-work`, Scheduled
+  Task `thuy-san-stg`, tunnel `thuy-san-stg-deploy` (tài khoản dmst.vn). Đăng nhập: tên + mật khẩu chung
+  `DEPLOY_PASSWORD` trong `secrets.json`.
+- **CI**: mỗi push vào `main` (`AUTO_CHECK_BRANCHES`) tự chạy Kiểm tra trong container dùng một lần
+  ([thuy-san-stg/kiem-tra.ts](thuy-san-stg/kiem-tra.ts), ảnh [thuy-san-stg/ci/Dockerfile](thuy-san-stg/ci/Dockerfile)):
+  `npm ci` trước, rồi song song API (typecheck, `nest build`, migration TypeORM trên Postgres 17 sạch, chạy lần hai phải
+  "No migrations are pending", prettier chỉ cảnh báo) và Web (typecheck, oxlint, vitest, build). Khoảng 1 phút.
+- **CD**: commit đầu `main` qua kiểm tra thì tự Build & deploy (`AUTO_DEPLOY=0` để tắt). Dự án **không dùng registry**:
+  dựng `seafoods-api:stg-<sha7>`, `seafoods-web:stg-<sha7>` từ `deploy/docker/*.Dockerfile` của commit (`git archive`), nạp
+  thẳng vào containerd của DMST_03 (`docker save | gzip | ssh DMST_03 'gunzip | sudo -n k3s ctr -n k8s.io images import -'`,
+  máy đã có thì bỏ qua), rồi `kubectl set image` Deployment `api` (initContainer `migrate` + `api` cùng ảnh: migration chạy
+  trước khi api mới nhận truy cập) → chờ rollout → Deployment `web` → chờ rollout. Không lành thì `rollout undo` cả hai
+  (migration đã chạy không được hoàn tác). Kiểm `/api/v1/health/ready`, dọn ảnh cũ trên DMST_03 (giữ `KEEP_TAGS` = 6 thẻ).
+  Một lượt khoảng 5 phút (dựng ~2,5 phút, nạp ảnh ~2,5 phút).
+- **Đổi bản**: chạy lại một thẻ còn đủ ảnh trên DMST_03 (kể cả thẻ dựng tay theo runbook của kho).
+- Manifest gốc và Secret `app-secrets`: `deploy/k8s/staging/`, `deploy/README.md` của kho ql-thuy-san; trang chỉ đổi
+  ảnh/annotation trên các đối tượng đã có.
+- Báo nhóm Nhắn tin DNSO khi `secrets.json` có `DNSO_API_KEY`, `DNSO_THAY_MAT`, `DNSO_NHOM_ID` (mặc định chưa bật).
+- Nền tảng chung: dự án `thuy-san` trong [platform/projects.ts](platform/projects.ts), adapter mới
+  [platform/adapters/k8s-ctr.ts](platform/adapters/k8s-ctr.ts) (ảnh nạp thẳng containerd, nhiều Deployment) + giao diện
+  [platform/web/k8s-ctr.js](platform/web/k8s-ctr.js). Ở bản xem trước nó đọc kết quả CI của trang riêng này.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File thuy-san-stg\start.ps1 -Install
+```
+
 ## stg-deploy
 
 Trang build/deploy staging cho Sàn TMĐT: https://stg-deploy-sangiaodich.dmst.vn

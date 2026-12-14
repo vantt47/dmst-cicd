@@ -13,6 +13,7 @@ import type { EnvAdapter } from "./adapters/types";
 import { GitopsAdapter, type GitopsCfg } from "./adapters/gitops";
 import { SshComposeAdapter, type SshComposeCfg } from "./adapters/ssh-compose";
 import { K8sImageAdapter, type K8sImageCfg } from "./adapters/k8s-image";
+import { K8sCtrAdapter, type K8sCtrCfg } from "./adapters/k8s-ctr";
 
 export type EnvDef = {
   id: string; label: string;
@@ -23,7 +24,7 @@ export type EnvDef = {
   autoOpts?: Record<string, boolean>; // tuỳ chọn (adapter.options) cho lượt Build & deploy tự động
   notify?: DnsoCfg;
   // requireCi do phần khởi tạo điền vào cfg từ EnvDef, cấu hình không ghi lại
-  deploy: GitopsCfg | Omit<SshComposeCfg, "requireCi"> | Omit<K8sImageCfg, "requireCi">;
+  deploy: GitopsCfg | Omit<SshComposeCfg, "requireCi"> | Omit<K8sImageCfg, "requireCi"> | Omit<K8sCtrCfg, "requireCi">;
 };
 export type ProjectDef = {
   id: string; name: string; logo: string;
@@ -39,6 +40,9 @@ const CI_DIR = join(import.meta.dir, "ci");
 const REG = "ghcr.io/khcn-thanh-hoa";
 const M = "/w/ecommerce-monorepo";
 const TVC_NPM_CI = "npm ci --no-audit --no-fund --loglevel=error";
+// = thuy-san-stg/kiem-tra.ts (lệnh POSIX sh: log TypeORM bỏ dòng `query:`, giữ mã thoát của migration)
+const TS_MIGRATE = "DATABASE_URL=postgresql://seafoods_ci:seafoods_ci@127.0.0.1:5432/seafoods_ci NO_COLOR=1 "
+  + "node /w/node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js > /tmp/migrate.log 2>&1; rc=$?; grep -v 'query:' /tmp/migrate.log; exit $rc";
 const pkgGroup = (key: string) => ({
   key, label: key, dir: `${M}/${key}`,
   steps: [
@@ -218,6 +222,72 @@ export const PROJECTS: ProjectDef[] = [
       },
     ],
   },
+  {
+    // Thủy sản (Seafoods/TOMI): CI = thuy-san-stg/kiem-tra.ts; staging trên cụm k3s chung, ảnh nạp thẳng vào containerd của
+    // DMST_03 (không registry). Trang riêng chạy thật: thuy-san-stg (stg-deploy-thuy-san.dmst.vn), thêm 14/12/2026.
+    id: "thuy-san", name: "Thủy sản", logo: "logo-thuy-san.svg",
+    repoUrl: E.THUY_SAN_REPO_URL ?? "git@github-tt47:KHCN-Thanh-Hoa/ql-thuy-san.git", ghRepo: "KHCN-Thanh-Hoa/ql-thuy-san",
+    reference: "D:/DMST/thuy-san-stg-work/repo",
+    autoCheck: ["main"],
+    legacyChecksDir: "D:/DMST/thuy-san-stg-work/checks",
+    ci: {
+      name: "tsci", dockerDir: join(CI_DIR, "thuy-san"), workdir: "/w", cpus: 6, memory: "8g",
+      cache: "tsci-npm-cache:/root/.npm", firstGroupFirst: true,
+      sidecar: {
+        image: "postgres:17-alpine", memory: "1g",
+        runArgs: ["-e", "POSTGRES_USER=seafoods_ci", "-e", "POSTGRES_PASSWORD=seafoods_ci", "-e", "POSTGRES_DB=seafoods_ci",
+          "-e", "TZ=Asia/Ho_Chi_Minh", "--tmpfs", "/var/lib/postgresql/data"],
+        cmd: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"],
+      },
+      groups: [
+        { key: "cai-dat", label: "Cài đặt", steps: [{ name: "npm ci", sh: TVC_NPM_CI, retry: 1, timeoutMin: 10 }] },
+        { key: "api", label: "API", steps: [
+          { name: "Typecheck (tsc --noEmit)", sh: "npm run typecheck --workspace=@seafoods/api", timeoutMin: 10 },
+          { name: "Build (nest build)", sh: "npm run build --workspace=@seafoods/api", timeoutMin: 10 },
+          { name: "Chờ CSDL kiểm thử", sh: "for i in $(seq 1 60); do pg_isready -q && exit 0; sleep 1; done; exit 1", timeoutMin: 2 },
+          { name: "Migration trên Postgres 17 sạch", sh: TS_MIGRATE, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Migration lần 2 (không còn gì để chạy)", sh: `(${TS_MIGRATE}) && grep -q 'No migrations are pending' /tmp/migrate.log`, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Định dạng (prettier --check, chưa chặn)", sh: "npx prettier --check . > /tmp/prettier.log 2>&1; rc=$?; tail -n 30 /tmp/prettier.log; exit $rc", dir: "/w/apps/api", allowFail: true, timeoutMin: 5 },
+        ] },
+        { key: "web", label: "Web", steps: [
+          { name: "Typecheck (tsc -b)", sh: "npm run typecheck --workspace=@seafoods/web", timeoutMin: 10 },
+          { name: "Lint (oxlint)", sh: "npm run lint --workspace=@seafoods/web", timeoutMin: 5 },
+          { name: "Kiểm thử (vitest)", sh: "npm run test --workspace=@seafoods/web", timeoutMin: 10 },
+          { name: "Build (tsc + vite)", sh: "npm run build --workspace=@seafoods/web", timeoutMin: 10 },
+        ] },
+      ],
+    },
+    envs: [
+      {
+        id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://stg-thuy-san.dmst.vn",
+        notify: {
+          duAn: "Thủy sản", moiTruong: "staging", trang: "https://stg-thuy-san.dmst.vn",
+          ok: "Staging Thủy sản đã cập nhật bản mới, mời mọi người vào kiểm tra",
+          fail: "Cập nhật staging Thủy sản thất bại: vẫn chạy bản cũ, đội kỹ thuật đang xử lý",
+        },
+        deploy: {
+          kind: "k8s-ctr", kubeconfig: E.THUY_SAN_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "stg-thuy-san",
+          sshHost: E.THUY_SAN_SSH ?? "DMST_03", node: "tt-dmst-03",
+          site: "https://stg-thuy-san.dmst.vn", healthPath: "/api/v1/health/ready", healthText: "ready", keepTags: 6,
+          images: [
+            { key: "api", repo: "seafoods-api", dockerfile: "deploy/docker/api.Dockerfile" },
+            { key: "web", repo: "seafoods-web", dockerfile: "deploy/docker/web.Dockerfile", webBundle: true },
+          ],
+          // initContainer migrate (cùng ảnh api) chạy migration TypeORM trước khi api mới nhận truy cập
+          rollout: [
+            { deploy: "api", containers: { migrate: "api", api: "api" }, timeoutSec: 420 },
+            { deploy: "web", containers: { web: "web" }, timeoutSec: 180 },
+          ],
+          services: [
+            { key: "api", label: "API", note: "NestJS · initContainer migrate chạy migration · PVC api-storage", ref: "deploy/api", container: "api", restart: true, extraLog: "migrate" },
+            { key: "web", label: "Web", note: "nginx: SPA + chuyển /api/ sang api", ref: "deploy/web", container: "web", restart: true },
+            { key: "postgres", label: "PostgreSQL 17", note: "StatefulSet postgres trên sangd-stg-01", ref: "sts/postgres", container: "postgres" },
+            { key: "redis", label: "Redis 7", note: "Deployment redis trên sangd-stg-01, không lưu bền", ref: "deploy/redis", container: "redis" },
+          ],
+        },
+      },
+    ],
+  },
 ];
 
 // ---------------- Khởi tạo ----------------
@@ -233,6 +303,7 @@ for (const p of PROJECTS) {
       d.kind === "gitops-kustomize" ? new GitopsAdapter(p.id, d, repo, dir)
       : d.kind === "ssh-compose" ? new SshComposeAdapter(p.id, { ...d, requireCi }, repo, dir)
       : d.kind === "k8s-image" ? new K8sImageAdapter(p.id, { ...d, requireCi }, repo, dir)
+      : d.kind === "k8s-ctr" ? new K8sCtrAdapter(p.id, { ...d, requireCi }, repo, dir)
       : (() => { throw new Error(`Kiểu triển khai không hỗ trợ: ${(d as any).kind}`); })();
     envs.set(e.id, { def: e, adapter });
   }
