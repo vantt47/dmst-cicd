@@ -10,7 +10,7 @@
 // Manifest gốc nằm ở deploy/k8s/ của kho dự án; adapter chỉ đổi ảnh/annotation trên các đối tượng đã có.
 // Đọc trạng thái bằng `kubectl get -o json` (không cần cổng kubectl proxy riêng); thao tác ghi luôn đi qua act() nên bản xem
 // trước (PREVIEW) chỉ ghi lệnh ra log.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { act, must, pipe, run, PREVIEW, type Log, type RunOpts } from "../lib";
 import type { Repo } from "../repo";
@@ -24,7 +24,9 @@ export type K8sCtrCfg = {
   sshHost: string;          // máy nhận ảnh (alias SSH trên PC), vd. DMST_03
   node: string;             // tên node k8s tương ứng (chỉ để hiển thị)
   site: string; healthPath: string; healthText?: string; // trang staging, đường kiểm tra, chuỗi phải có trong thân
-  images: { key: string; repo: string; dockerfile: string; webBundle?: boolean }[]; // webBundle: chặn bundle chứa "Program Files"
+  // webBundle: chặn bundle chứa "Program Files" (tìm trong <webRoot>/assets, mặc định thư mục của nginx).
+  // dirContext: dựng từ mã commit giải nén ra thư mục (không qua tar stdin) để <Dockerfile>.dockerignore chắc chắn có hiệu lực.
+  images: { key: string; repo: string; dockerfile: string; webBundle?: boolean; webRoot?: string; dirContext?: boolean }[];
   // Thứ tự đổi ảnh khi triển khai: Deployment + container → khoá ảnh (images.key)
   rollout: { deploy: string; containers: Record<string, string>; timeoutSec: number }[];
   services: { key: string; label: string; note: string; ref: string; container: string; restart?: boolean; extraLog?: string }[];
@@ -55,6 +57,7 @@ export class K8sCtrAdapter implements EnvAdapter {
   private envId: string;
   private BUILDS: string;
   private HIST: string;
+  private CTX: string;
   private builds: Build[] = [];
   private cumCache: { at: number; p: Promise<Cum> } | null = null;
   private nodeCache: { at: number; p: Promise<Set<string>> } | null = null;
@@ -68,6 +71,7 @@ export class K8sCtrAdapter implements EnvAdapter {
     mkdirSync(root, { recursive: true });
     this.BUILDS = join(root, "builds.json");
     this.HIST = join(root, "lich-su-trien-khai.log");
+    this.CTX = join(root, "ctx");
     try { this.builds = JSON.parse(readFileSync(this.BUILDS, "utf8")); } catch {}
   }
   start() {}
@@ -236,19 +240,29 @@ export class K8sCtrAdapter implements EnvAdapter {
       if ((await run(["docker", "image", "inspect", ref], { quiet: true })).code === 0) { log(`PC đã có ${ref}, bỏ qua dựng.`); continue; }
       log(""); log(`══ Dựng ${ref} (${i.dockerfile})`);
       const archive = ["git", "-C", this.repo.dir, "archive", "--format=tar", sha];
-      const cmd = ["docker", "build", "--progress=plain", "-f", i.dockerfile, "-t", ref, ...label, "-"];
+      const ctx = join(this.CTX, tag);
+      const cmd = i.dirContext
+        ? ["docker", "build", "--progress=plain", "-f", join(ctx, i.dockerfile), "-t", ref, ...label, ctx]
+        : ["docker", "build", "--progress=plain", "-f", i.dockerfile, "-t", ref, ...label, "-"];
       const t0 = Date.now();
       await act(log, `Build ${ref}`, async () => {
-        for (let lan = 1; ; lan++) {
-          try { await pipe(archive, cmd, quietBuild(log)); break; }
-          catch (e: any) { if (lan === 2) throw e; log(`⚠ Dựng lỗi (${e.message}), thử lại một lần…`); }
-        }
+        try {
+          if (i.dirContext) {
+            rmSync(ctx, { recursive: true, force: true });
+            mkdirSync(ctx, { recursive: true });
+            await pipe(archive, ["tar", "-x", "-f", "-", "-C", ctx], log);
+          }
+          for (let lan = 1; ; lan++) {
+            try { if (i.dirContext) await must(cmd, { onLine: quietBuild(log) }); else await pipe(archive, cmd, quietBuild(log)); break; }
+            catch (e: any) { if (lan === 2) throw e; log(`⚠ Dựng lỗi (${e.message}), thử lại một lần…`); }
+          }
+        } finally { if (i.dirContext) rmSync(ctx, { recursive: true, force: true }); }
         log(`Dựng xong sau ${Math.round((Date.now() - t0) / 1000)} giây.`);
         if (i.webBundle) { // Git Bash đổi /api thành C:/Program Files/Git/api: chặn bundle hỏng
-          const leak = await run(["docker", "run", "--rm", "--entrypoint", "sh", ref, "-c", "grep -l 'Program Files' /usr/share/nginx/html/assets/*.js || true"], { quiet: true });
+          const leak = await run(["docker", "run", "--rm", "--entrypoint", "sh", ref, "-c", `grep -l 'Program Files' ${i.webRoot ?? "/usr/share/nginx/html"}/assets/*.js || true`], { quiet: true });
           if (leak.out.trim()) throw new Error(`Bundle web chứa đường dẫn Windows (Program Files): ${leak.out.trim()}`);
         }
-      }, [archive, cmd]);
+      }, i.dirContext ? [archive, ["tar", "-x", "-C", ctx], cmd] : [archive, cmd]);
     }
     log(""); log(`══ Nạp ${refs.join(", ")} vào containerd của ${this.cfg.sshHost} (nén gzip qua ssh)`);
     const ssh = this.sshCmd(`gunzip | ${CTR} import -`);

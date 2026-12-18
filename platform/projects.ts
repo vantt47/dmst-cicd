@@ -43,6 +43,10 @@ const TVC_NPM_CI = "npm ci --no-audit --no-fund --loglevel=error";
 // = thuy-san-stg/kiem-tra.ts (lệnh POSIX sh: log TypeORM bỏ dòng `query:`, giữ mã thoát của migration)
 const TS_MIGRATE = "DATABASE_URL=postgresql://seafoods_ci:seafoods_ci@127.0.0.1:5432/seafoods_ci NO_COLOR=1 "
   + "node /w/node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js > /tmp/migrate.log 2>&1; rc=$?; grep -v 'query:' /tmp/migrate.log; exit $rc";
+// = xang-dau-stg/kiem-tra.ts: DB tạm của lượt kiểm tra (không phải bí mật, như .github/workflows/api.yml của kho)
+const XD_DB_URL = "postgresql://postgres:ci-only-password@127.0.0.1:5432/htpetro";
+const XD_MIGRATE = "npx prisma migrate deploy > /tmp/migrate.log 2>&1; rc=$?; cat /tmp/migrate.log; exit $rc";
+const XD_SEED = "SEED_SYSADMIN_USERNAME=ci-sysadmin SEED_SYSADMIN_PASSWORD=ci-only-Password-123 SEED_SYSADMIN_FULL_NAME='Quản trị CI'";
 const pkgGroup = (key: string) => ({
   key, label: key, dir: `${M}/${key}`,
   steps: [
@@ -283,6 +287,77 @@ export const PROJECTS: ProjectDef[] = [
             { key: "web", label: "Web", note: "nginx: SPA + chuyển /api/ sang api", ref: "deploy/web", container: "web", restart: true },
             { key: "postgres", label: "PostgreSQL 17", note: "StatefulSet postgres trên sangd-stg-01", ref: "sts/postgres", container: "postgres" },
             { key: "redis", label: "Redis 7", note: "Deployment redis trên sangd-stg-01, không lưu bền", ref: "deploy/redis", container: "redis" },
+          ],
+        },
+      },
+    ],
+  },
+  {
+    // HTPetro (quản lý chuỗi cây xăng): CI = xang-dau-stg/kiem-tra.ts; staging trên cụm k3s chung, ảnh nạp thẳng vào containerd
+    // của DMST_03 (không registry), như runbook infra/k8s/README.md của kho. Trang riêng chạy thật: xang-dau-stg
+    // (stg-deploy-xang-dau.dmst.vn), thêm 19/12/2026.
+    id: "xang-dau", name: "HTPetro", logo: "logo-xang-dau.svg",
+    repoUrl: E.XANG_DAU_REPO_URL ?? "git@github-tt47:KHCN-Thanh-Hoa/ql-xang-dau.git", ghRepo: "KHCN-Thanh-Hoa/ql-xang-dau",
+    reference: "D:/DMST/xang-dau-stg-work/repo",
+    autoCheck: ["main"],
+    legacyChecksDir: "D:/DMST/xang-dau-stg-work/checks",
+    ci: {
+      name: "xdci", dockerDir: join(CI_DIR, "xang-dau"), workdir: "/w", cpus: 6, memory: "8g",
+      cache: "xdci-npm-cache:/root/.npm", firstGroupFirst: true,
+      sidecar: {
+        image: "postgres:16-alpine", memory: "1g",
+        runArgs: ["-e", "POSTGRES_PASSWORD=ci-only-password", "-e", "TZ=Asia/Ho_Chi_Minh", "--tmpfs", "/var/lib/postgresql/data"],
+        cmd: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"],
+      },
+      groups: [
+        { key: "cai-dat", label: "Cài đặt", steps: [{ name: "npm ci", sh: TVC_NPM_CI, retry: 1, timeoutMin: 15 }] },
+        { key: "api", label: "API", env: { DATABASE_URL: XD_DB_URL }, steps: [
+          { name: "prisma generate", sh: "npm run prisma:generate -w apps/api", timeoutMin: 5 },
+          { name: "Lint (eslint)", sh: "npm run lint -w apps/api", timeoutMin: 10 },
+          { name: "Định dạng (prettier --check)", sh: "npm run format:check -w apps/api", timeoutMin: 5 },
+          { name: "Typecheck (tsc --noEmit)", sh: "npm run typecheck -w apps/api", timeoutMin: 10 },
+          { name: "Build (nest build)", sh: "npm run build -w apps/api", timeoutMin: 10 },
+          { name: "Kiểm thử đơn vị (jest)", sh: "npm run test -w apps/api", timeoutMin: 15 },
+          { name: "Chờ CSDL kiểm thử", sh: "for i in $(seq 1 60); do pg_isready -q && exit 0; sleep 1; done; exit 1", timeoutMin: 2 },
+          { name: "Migration trên Postgres 16 sạch", sh: XD_MIGRATE, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Migration lần 2 (không còn gì để chạy)", sh: `(${XD_MIGRATE}) && grep -q 'No pending migrations' /tmp/migrate.log`, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Seed (như initContainer migrate)", sh: `${XD_SEED} npm run seed`, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Seed lần 2 (chạy lại được)", sh: `${XD_SEED} npm run seed`, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Kiểm thử e2e (jest, database htpetro_test)", sh: "npm run test:e2e -w apps/api", timeoutMin: 25 },
+        ] },
+        { key: "web", label: "Web", steps: [
+          { name: "Lint (oxlint)", sh: "npm run lint -w apps/web", timeoutMin: 5 },
+          { name: "Build (tsc --noEmit + vite build)", sh: "npm run build -w apps/web", timeoutMin: 10 },
+        ] },
+      ],
+    },
+    envs: [
+      {
+        id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://stg-xang-dau.dmst.vn",
+        notify: {
+          duAn: "HTPetro", moiTruong: "staging", trang: "https://stg-xang-dau.dmst.vn",
+          ok: "Staging HTPetro đã cập nhật bản mới, mời mọi người vào kiểm tra",
+          fail: "Cập nhật staging HTPetro thất bại: vẫn chạy bản cũ, đội kỹ thuật đang xử lý",
+        },
+        deploy: {
+          kind: "k8s-ctr", kubeconfig: E.XANG_DAU_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "stg-xang-dau",
+          sshHost: E.XANG_DAU_SSH ?? "DMST_03", node: "tt-dmst-03",
+          site: "https://stg-xang-dau.dmst.vn", healthPath: "/api/v1/health/ready", healthText: '"database":"up"', keepTags: 6,
+          images: [
+            { key: "api", repo: "htpetro-api", dockerfile: "apps/api/Dockerfile", dirContext: true },
+            { key: "web", repo: "htpetro-web", dockerfile: "infra/web.Dockerfile", dirContext: true, webBundle: true, webRoot: "/srv" },
+          ],
+          // initContainer migrate (cùng ảnh api) chạy prisma migrate deploy + seed trước khi api mới nhận truy cập; worker cùng ảnh api
+          rollout: [
+            { deploy: "api", containers: { migrate: "api", api: "api" }, timeoutSec: 420 },
+            { deploy: "worker", containers: { worker: "api" }, timeoutSec: 180 },
+            { deploy: "web", containers: { web: "web" }, timeoutSec: 180 },
+          ],
+          services: [
+            { key: "api", label: "API", note: "NestJS · initContainer migrate chạy migration + seed · PVC storage", ref: "deploy/api", container: "api", restart: true, extraLog: "migrate" },
+            { key: "worker", label: "Worker", note: "Đồng bộ SGas, M-Invoice · ảnh api, Recreate · PVC storage", ref: "deploy/worker", container: "worker", restart: true },
+            { key: "web", label: "Web", note: "Caddy: giao diện + chuyển /api sang api", ref: "deploy/web", container: "web", restart: true },
+            { key: "postgres", label: "PostgreSQL 16", note: "StatefulSet postgres trên sangd-stg-01", ref: "sts/postgres", container: "postgres" },
           ],
         },
       },

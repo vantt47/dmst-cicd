@@ -118,6 +118,36 @@ Trang CI/CD staging cho ql-thuy-san (KHCN-Thanh-Hoa/ql-thuy-san, Seafoods/TOMI):
 powershell -ExecutionPolicy Bypass -File thuy-san-stg\start.ps1 -Install
 ```
 
+## xang-dau-stg
+
+Trang CI/CD staging cho HTPetro (KHCN-Thanh-Hoa/ql-xang-dau, quản lý chuỗi cây xăng): https://stg-deploy-xang-dau.dmst.vn
+→ staging https://stg-xang-dau.dmst.vn (namespace `stg-xang-dau` trên cụm k3s staging chung, pod api/worker/web trên `tt-dmst-03`).
+
+- Chạy trên PC quản trị (Windows, Bun, Docker Desktop, kubectl + `C:\Users\Admin\.kube\tmdt-staging.yaml` qua Tailscale,
+  SSH alias `DMST_03` có `sudo -n k3s`, cloudflared), cổng 8106, thư mục làm việc `D:\DMST\xang-dau-stg-work`, Scheduled
+  Task `xang-dau-stg`, tunnel `xang-dau-stg-deploy` (tài khoản dmst.vn). Đăng nhập: tên + mật khẩu chung
+  `DEPLOY_PASSWORD` trong `secrets.json`.
+- **CI**: mỗi push vào `main` (`AUTO_CHECK_BRANCHES`) tự chạy Kiểm tra trong container dùng một lần
+  ([xang-dau-stg/kiem-tra.ts](xang-dau-stg/kiem-tra.ts), ảnh [xang-dau-stg/ci/Dockerfile](xang-dau-stg/ci/Dockerfile)):
+  `npm ci` trước, rồi song song API (các bước của `.github/workflows/api.yml` trong kho: prisma generate, eslint, prettier,
+  typecheck, build, jest, e2e trên Postgres 16; thêm `prisma migrate deploy` + `npm run seed` trên CSDL trống, chạy lần hai
+  phải không còn migration nào và seed không lỗi) và Web (oxlint, build). Playwright không chạy ở đây.
+- **CD**: commit đầu `main` qua kiểm tra thì tự Build & deploy (`AUTO_DEPLOY=0` để tắt). Không dùng registry: dựng
+  `htpetro-api:stg-<sha7>` (`apps/api/Dockerfile`) và `htpetro-web:stg-<sha7>` (`infra/web.Dockerfile`) từ mã của commit
+  giải nén ra thư mục tạm (để `infra/web.Dockerfile.dockerignore` có hiệu lực), nạp thẳng vào containerd của DMST_03, rồi
+  `kubectl set image` lần lượt Deployment `api` (initContainer `migrate` chạy migration + seed trước khi api nhận truy cập),
+  `worker` (cùng ảnh api) và `web`, mỗi bước chờ rollout. Không lành thì `rollout undo` các Deployment đã đổi (migration đã
+  chạy không được hoàn tác). Kiểm `/api/v1/health/ready`, dọn ảnh cũ trên DMST_03 (giữ `KEEP_TAGS` = 6 thẻ).
+- **Đổi bản**: chạy lại một thẻ còn đủ ảnh trên DMST_03 (kể cả thẻ dựng tay theo `infra/k8s/README.md` của kho).
+- Manifest gốc và Secret `app-secrets`: `infra/k8s/staging/`, `infra/k8s/README.md` của kho ql-xang-dau; trang chỉ đổi
+  ảnh/annotation trên các đối tượng đã có.
+- Nền tảng chung: dự án `xang-dau` trong [platform/projects.ts](platform/projects.ts) (adapter `k8s-ctr`, thêm tuỳ chọn ảnh
+  `dirContext` và `webRoot`). Ở bản xem trước nó đọc kết quả CI của trang riêng này.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File xang-dau-stg\start.ps1 -Install
+```
+
 ## stg-deploy
 
 Trang build/deploy staging cho Sàn TMĐT: https://stg-deploy-sangiaodich.dmst.vn
