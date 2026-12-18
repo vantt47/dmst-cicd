@@ -118,6 +118,9 @@ function legacyChecks(project: string): CheckRun[] {
 }
 // Lượt kiểm tra mới nhất của commit
 export function checkOf(project: string, sha: string): CheckRun | null {
+  // Bản xem trước không chạy CI thật (lượt của mình luôn "failed" giả lập): kết quả thật của trang cũ được ưu tiên,
+  // nếu không lượt giả lập sẽ che kết quả "ok" của trang cũ và trang báo lỗi.
+  if (PREVIEW) { const l = legacyChecks(project).find((c) => c.sha === sha); if (l) return l; }
   const mem = [...checksMem.values()].filter((c) => c.project === project && c.sha === sha).sort((a, b) => b.created.localeCompare(a.created))[0];
   if (mem) return mem;
   const r = db.query("SELECT data FROM checks WHERE project = ? AND sha = ? ORDER BY created DESC LIMIT 1").get(project, sha) as { data: string } | null;
@@ -126,8 +129,11 @@ export function checkOf(project: string, sha: string): CheckRun | null {
 }
 export function listChecks(project: string, limit = 15): CheckRun[] {
   const rows = db.query("SELECT id, data FROM checks WHERE project = ? ORDER BY created DESC LIMIT ?").all(project, limit) as { id: string; data: string }[];
-  const mine = rows.map((r) => checksMem.get(r.id) ?? JSON.parse(r.data));
-  return [...mine, ...legacyChecks(project).slice(0, limit)].sort((a, b) => b.created.localeCompare(a.created)).slice(0, limit);
+  const legacy = legacyChecks(project);
+  const hasLegacy = new Set(legacy.map((c) => c.sha));
+  // Bản xem trước: ẩn lượt giả lập của commit đã có kết quả thật ở trang cũ
+  const mine = rows.map((r) => checksMem.get(r.id) ?? JSON.parse(r.data)).filter((c) => !PREVIEW || !hasLegacy.has(c.sha));
+  return [...mine, ...legacy.slice(0, limit)].sort((a, b) => b.created.localeCompare(a.created)).slice(0, limit);
 }
 export const activeChecks = () => [...checksMem.values()];
 
