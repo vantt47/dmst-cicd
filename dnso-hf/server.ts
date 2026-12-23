@@ -27,6 +27,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rea
 import { join } from "node:path";
 import { pageHtml } from "./ui";
 import { capture, composeArgs, logOpts, MAX_BYTES } from "../platform/adapters/logs";
+import { diemBao } from "../platform/bao-nhom";
 
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
 const STATIC: Record<string, [Buffer, string]> = {
@@ -255,12 +256,13 @@ function mayVps(force = false): Promise<May> {
 
 // ---------------- Báo nhóm Nhắn tin DNSO ----------------
 // Một tin kết quả cho mỗi lượt (giống dnso-stg). Lỗi báo tin chỉ ghi cảnh báo, không làm hỏng job.
-const DNSO = {
+// Nhóm nhận tin: link nhóm dán trên cicd.dmst.vn (platform/bao-nhom.ts, khoá dnso/hf); chưa dán thì dùng secrets.json như cũ.
+const DNSO = diemBao("dnso/hf", {
   url: (E.DNSO_URL ?? secrets.DNSO_URL ?? "https://dmst.dnso.vn").replace(/\/+$/, ""),
   key: E.DNSO_API_KEY ?? secrets.DNSO_API_KEY ?? "",
   thayMat: E.DNSO_THAY_MAT ?? secrets.DNSO_THAY_MAT ?? "",
   nhom: E.DNSO_NHOM_ID ?? secrets.DNSO_NHOM_ID ?? "",
-};
+});
 const thoiLuong = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60);
   return m ? `${m} phút ${s % 60} giây` : `${s} giây`;

@@ -37,6 +37,7 @@ import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { pageHtml } from "./ui";
 import { kubectlLogs } from "../platform/adapters/logs";
+import { diemBao } from "../platform/bao-nhom";
 import { newCheck, runCheck, type CheckRun } from "./kiem-tra";
 
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
@@ -355,14 +356,15 @@ function nodeTags(force = false): Promise<Set<string>> {
 }
 
 // ---------------- Báo nhóm Nhắn tin DNSO ----------------
-const DNSO = {
+// Nhóm nhận tin: link nhóm dán trên cicd.dmst.vn (platform/bao-nhom.ts, khoá thuy-san/staging); chưa dán thì dùng secrets.json như cũ.
+const DNSO = diemBao("thuy-san/staging", {
   url: (E.DNSO_URL ?? secrets.DNSO_URL ?? "https://dmst.dnso.vn").replace(/\/+$/, ""),
   key: E.DNSO_API_KEY ?? secrets.DNSO_API_KEY ?? "",
   thayMat: E.DNSO_THAY_MAT ?? secrets.DNSO_THAY_MAT ?? "",
   nhom: E.DNSO_NHOM_ID ?? secrets.DNSO_NHOM_ID ?? "",
   duAn: "Thủy sản",
   moiTruong: "staging",
-};
+});
 const thoiLuong = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60);
   return m ? `${m} phút ${s % 60} giây` : `${s} giây`;

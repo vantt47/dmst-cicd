@@ -30,6 +30,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rea
 import { join } from "node:path";
 import { pageHtml } from "./ui";
 import { capture, composeArgs, logOpts, MAX_BYTES } from "../platform/adapters/logs";
+import { diemBao } from "../platform/bao-nhom";
 import { newCheck, runCheck, type CheckRun } from "./kiem-tra";
 
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
@@ -282,14 +283,15 @@ async function theTrenMay(): Promise<{ tag: string; created: string; subject: st
 
 // ---------------- Báo nhóm Nhắn tin DNSO ----------------
 // Một tin kết quả cho mỗi lượt triển khai (giống stg-deploy). Lỗi báo tin chỉ ghi cảnh báo, không làm hỏng job.
-const DNSO = {
+// Nhóm nhận tin: link nhóm dán trên cicd.dmst.vn (platform/bao-nhom.ts, khoá dnso/staging); chưa dán thì dùng secrets.json như cũ.
+const DNSO = diemBao("dnso/staging", {
   url: (E.DNSO_URL ?? secrets.DNSO_URL ?? "https://dmst.dnso.vn").replace(/\/+$/, ""),
   key: E.DNSO_API_KEY ?? secrets.DNSO_API_KEY ?? "",
   thayMat: E.DNSO_THAY_MAT ?? secrets.DNSO_THAY_MAT ?? "",
   nhom: E.DNSO_NHOM_ID ?? secrets.DNSO_NHOM_ID ?? "",
   duAn: "DNSO",
   moiTruong: "staging",
-};
+});
 const thoiLuong = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60);
   return m ? `${m} phút ${s % 60} giây` : `${s} giây`;
@@ -341,7 +343,7 @@ async function dnsoCommits(tu: string | null, den: string | null) {
 async function baoKetThuc(j: Job, log: (l: string) => void) {
   try {
     if (!j.deploy || !j.bao) return;
-    if (!DNSO.key || !DNSO.thayMat || !DNSO.nhom) { log("Báo nhóm DNSO: chưa cấu hình DNSO_API_KEY/DNSO_THAY_MAT/DNSO_NHOM_ID trong secrets.json, bỏ qua."); return; }
+    if (!DNSO.key || !DNSO.thayMat || !DNSO.nhom) { log("Báo nhóm DNSO: chưa dán link nhóm (trang môi trường trên cicd.dmst.vn), bỏ qua."); return; }
     const ok = j.status === "ok";
     await dnsoPost({
       trangThai: ok ? "success" : "failure",

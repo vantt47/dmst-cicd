@@ -2,6 +2,20 @@
 
 Công cụ CI/CD của các dự án DMST, tách khỏi repo ứng dụng.
 
+## Báo nhóm Doanh nghiệp số
+
+Mỗi lượt triển khai xong gửi một tin kết quả vào nhóm Nhắn tin của Doanh nghiệp số DMST (https://dmst.dnso.vn).
+
+- **Cài cho một môi trường**: mở trang môi trường trên https://cicd.dmst.vn (cần quyền quản lý dự án), ô **Báo nhóm Doanh
+  nghiệp số** ở cột phải: dán link nhóm (sao chép trên thanh địa chỉ, dạng `https://dmst.dnso.vn/nhan-tin/<mã>`) rồi bấm
+  **Lưu và gửi thử**. Máy chủ kiểm tài khoản gửi tin có trong nhóm, gửi ngay một tin thử, đạt mới lưu. Dùng được ngay, không
+  phải khởi động lại gì.
+- Cả nền tảng lẫn các trang CI/CD cũ (stg-deploy, dnso-stg, tvc-stg, thuy-san-stg, xang-dau-stg) đọc chung
+  `D:/DMST/cicd-chung/bao-nhom.json` (khoá `<dự án>/<môi trường>`) ở mỗi lượt gửi; môi trường chưa dán link thì trang cũ
+  dùng `DNSO_*` trong `secrets.json` riêng như trước ([platform/bao-nhom.ts](platform/bao-nhom.ts)).
+- Khoá API + người được thay mặt dùng chung một lần ở `D:/DMST/cicd-chung/secrets.json`
+  (`DNSO_URL`, `DNSO_API_KEY`, `DNSO_THAY_MAT`; chỉ user Windows đọc). Người được thay mặt phải là thành viên nhóm.
+
 ## dnso-stg
 
 Trang CI/CD staging cho DNSO (KHCN-Thanh-Hoa/doanhnghiepso): https://stg-deploy-dnso.senow.tech

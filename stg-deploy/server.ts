@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rea
 import { join } from "node:path";
 import { pageHtml } from "./ui";
 import { k8sQuery, logOpts, tailText } from "../platform/adapters/logs";
+import { diemBao } from "../platform/bao-nhom";
 import { newCheck, runCheck, type CheckRun } from "./checks";
 
 // Tệp tĩnh cùng thư mục, đọc 1 lần lúc chạy
@@ -317,7 +318,8 @@ async function branches() {
 // thẻ cũ sinh nhãn "đã cập nhật" và thêm nhiễu; tiến độ xem ở trang stg-deploy. Job chỉ build thì không báo.
 // Báo tin là việc phụ: lỗi chỉ ghi cảnh báo vào log job, không bao giờ làm hỏng job.
 // Cấu hình: biến môi trường hoặc secrets.json trong WORK_DIR (DNSO_API_KEY, DNSO_THAY_MAT, DNSO_NHOM_ID). Không in khoá.
-const DNSO = {
+// Nhóm nhận tin: link nhóm dán trên cicd.dmst.vn (platform/bao-nhom.ts, khoá san-tmdt/${ENV_NAME}); chưa dán thì dùng secrets.json như cũ.
+const DNSO = diemBao(`san-tmdt/${ENV_NAME}`, {
   url: (E.DNSO_URL ?? secrets.DNSO_URL ?? "https://dmst.dnso.vn").replace(/\/+$/, ""),
   key: E.DNSO_API_KEY ?? secrets.DNSO_API_KEY ?? "",
   thayMat: E.DNSO_THAY_MAT ?? secrets.DNSO_THAY_MAT ?? "",
@@ -326,7 +328,7 @@ const DNSO = {
   moiTruong: ENV_NAME,
   // Trang mở khi bấm liên kết trên thẻ: trang người mua của môi trường này.
   trang: E.DNSO_TRANG ?? secrets.DNSO_TRANG ?? (PROD ? "https://sangiaodich.thanhhoa.gov.vn/" : "https://sangiaodich.dmst.vn/"),
-};
+});
 type BaoTin = { phienBan: string; tu: string | null; den: string | null };
 // Mã commit trong thẻ ảnh: stg|prod-<sha7>-pc[-staging|-production] (trang này), sha-<sha7>[-staging] (build-push.yml)
 const sha7OfTag = (tag?: string | null) => tag?.match(/^(?:stg|prod|sha)-([0-9a-f]{7})(?:-|$)/)?.[1] ?? null;
@@ -395,7 +397,7 @@ async function dnsoCommits(tu: string | null, den: string | null) {
 async function baoBatDau(j: Job, sha: string | null, tag: string, truocTag: string | null, log: (l: string) => void) {
   try {
     if (!j.deploy) return;
-    if (!DNSO.key || !DNSO.thayMat || !DNSO.nhom) { log("Báo nhóm DNSO: chưa cấu hình DNSO_API_KEY/DNSO_THAY_MAT/DNSO_NHOM_ID, bỏ qua."); return; }
+    if (!DNSO.key || !DNSO.thayMat || !DNSO.nhom) { log("Báo nhóm DNSO: chưa dán link nhóm (trang môi trường trên cicd.dmst.vn), bỏ qua."); return; }
     j.dnso = { phienBan: sha ? sha.slice(0, 7) : tag, tu: await resolveSha(sha7OfTag(truocTag)), den: sha };
   } catch (e: any) { log(`⚠ Báo nhóm DNSO lỗi: ${e?.message ?? e}`); }
 }

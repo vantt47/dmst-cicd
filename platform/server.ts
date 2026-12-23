@@ -26,6 +26,7 @@ import {
   setLegacyChecks, type Job,
 } from "./queue";
 import { notifyDone } from "./notify";
+import { boNhom, coKhoaChung, datNhom, nhomCua, taiKhoanGui } from "./bao-nhom";
 import { adminHtml, envHtml, homeHtml, loginHtml } from "./ui";
 
 // ---------------- Tệp tĩnh ----------------
@@ -211,6 +212,10 @@ async function envApi(req: Request, url: URL, env: EnvRt, rest: string, u: User,
     }
     if (rest === "tags") return json(await adapter.tags(q.get("svc") ?? ""));
     if (rest === "logs") { need("logs"); return json(await adapter.logs(q)); }
+    if (rest === "bao-nhom") { // nhóm Doanh nghiệp số nhận tin kết quả triển khai (không trả khoá API)
+      const n = nhomCua(target);
+      return json({ nhom: n ? { ten: n.ten, link: n.link, nguoi: n.nguoi, luc: n.luc } : null, coKhoa: coKhoaChung(), taiKhoan: taiKhoanGui(), sua: can(u, pid, eid, "manage"), coTheBao: !!env.def.notify });
+    }
     return json({ error: "Không tìm thấy" }, 404);
   }
   if (req.method !== "POST") return json({ error: "Không hỗ trợ" }, 405);
@@ -270,6 +275,20 @@ async function envApi(req: Request, url: URL, env: EnvRt, rest: string, u: User,
     await adapter.restart(String(body.svc), who);
     audit({ userId: u.id, actor: who, action: "restart", target, detail: { svc: body.svc }, ip });
     return json({ ok: true });
+  }
+  if (rest === "bao-nhom") { // dán link nhóm: kiểm bot có trong nhóm, gửi tin thử, lưu. Link rỗng = tắt báo nhóm.
+    need("manage");
+    const link = String(body.link ?? "").trim();
+    if (!link) {
+      boNhom(target);
+      audit({ userId: u.id, actor: who, action: "baonhom.off", target, ip });
+      return json({ ok: true, nhom: null });
+    }
+    let n;
+    try { n = await datNhom(target, link, { nguoi: who, tenMoiTruong: `${p.def.name} ${env.def.label}`, trang: env.def.notify?.trang ?? env.def.site }); }
+    catch (e: any) { return json({ error: e.message }, 400); }
+    audit({ userId: u.id, actor: who, action: "baonhom.set", target, detail: { nhom: n.nhom, ten: n.ten }, ip });
+    return json({ ok: true, nhom: { ten: n.ten, link: n.link, nguoi: n.nguoi, luc: n.luc }, choDuyet: n.choDuyet });
   }
   if (rest === "reconcile") {
     need("deploy");
@@ -442,7 +461,7 @@ const server = Bun.serve({
     // Chống CSRF cho phiên cookie (token Bearer không đi kèm tự động nên không cần)
     if (req.method === "POST" && auth!.via === "session" && !sameOrigin(req)) return json({ error: "Origin không hợp lệ" }, 403);
     try {
-      const m = p.match(/^\/p\/([a-z0-9-]+)\/([a-z0-9-]+)\/api\/([a-z/]+)$/);
+      const m = p.match(/^\/p\/([a-z0-9-]+)\/([a-z0-9-]+)\/api\/([a-z/-]+)$/);
       if (m) {
         const env = envOf(m[1], m[2]);
         if (!env) return json({ error: "Không có dự án/môi trường này" }, 404);
