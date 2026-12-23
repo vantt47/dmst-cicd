@@ -391,17 +391,10 @@ function showJob(id) {
 }
 
 // ---------- Log dịch vụ ----------
-async function showLog(key) {
+// Xem log: trình xem dùng chung web/logview.js (số dòng, khoảng thời gian, pod/container, lọc, tải về)
+function showLog(key) {
   const s = S.services.find((x) => x.key === key);
-  openDlg(esc(s.label) + ' <span class="muted light">· log</span>', '<pre class="term"><span class="l-dim">Đang tải…</span></pre>', "", { wide: true, term: true });
-  try {
-    const r = await api("/api/logs?svc=" + encodeURIComponent(key));
-    $("#dlg-body").innerHTML = '<pre class="term">' + (r.text || "(trống)").split("\n").map((l) => /error|exception|fatal|✗/i.test(l) ? '<span class="l-bad">' + esc(l) + "</span>" : esc(l)).join("\n") + "</pre>";
-    $("#dlg-foot").innerHTML = '<span class="muted push-left">' + esc(r.svc) + '</span><button class="btn btn-sm" data-reload>' + ICON.restart + "Tải lại</button>";
-    $("#dlg-foot [data-reload]").onclick = () => showLog(key);
-    const b = $("#dlg-body");
-    b.scrollTop = b.scrollHeight;
-  } catch (e) { $("#dlg-body").innerHTML = '<pre class="term"><span class="l-bad">' + esc(e.message) + "</span></pre>"; }
+  openLogView(key, s ? s.label : key);
 }
 
 // ---------- Đổi bản (thẻ còn trên máy staging) ----------

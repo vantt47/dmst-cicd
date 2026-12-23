@@ -16,6 +16,7 @@ import { act, must, pipe, run, PREVIEW, type Log, type RunOpts } from "../lib";
 import type { Repo } from "../repo";
 import { busyJobs, checkOf, type Job } from "../queue";
 import type { EnvAdapter } from "./types";
+import { capture, kubectlArgs, logOpts } from "./logs";
 
 export type K8sCtrCfg = {
   kind: "k8s-ctr";
@@ -214,11 +215,23 @@ export class K8sCtrAdapter implements EnvAdapter {
   async logs(q: URLSearchParams) {
     const s = this.cfg.services.find((x) => x.key === q.get("svc"));
     if (!s) throw new Error("Service không hợp lệ");
-    const prev = q.get("previous") === "1" ? ["--previous"] : [];
-    const r = await this.kc(["logs", s.ref, "-c", s.container, "--timestamps", "--tail=400", ...prev], { quiet: true });
-    const extra = s.extraLog ? await this.kc(["logs", s.ref, "-c", s.extraLog, "--tail=60"], { quiet: true }) : null;
-    const text = (extra?.out.trim() ? `── ${s.extraLog} (60 dòng cuối)\n${extra.out.trim()}\n── ${s.container}\n` : "") + r.out;
-    return { pod: s.ref, container: s.container, svc: `${s.ref} -c ${s.container}`, text };
+    const o = logOpts(q);
+    const lp = await this.kc(["get", "pods", "-l", `app=${s.key}`, "-o", "json"], { quiet: true });
+    if (lp.code !== 0) throw new Error(`kubectl lỗi: ${lp.out.trim().split("\n").slice(-2).join(" ")}`);
+    const items: any[] = (JSON.parse(lp.out).items ?? []).sort((a: any, b: any) => (b.metadata.creationTimestamp ?? "").localeCompare(a.metadata.creationTimestamp ?? ""));
+    const pods = items.map((p) => p.metadata.name as string);
+    const target = items.find((p) => p.metadata.name === o.pod) ?? items.find((p) => !p.metadata.deletionTimestamp) ?? items[0];
+    const containers: string[] = target
+      ? [...(target.spec.initContainers ?? []), ...(target.spec.containers ?? [])].map((c: any) => c.name)
+      : [s.container, ...(s.extraLog ? [s.extraLog] : [])];
+    const c = o.container && containers.includes(o.container) ? o.container : s.container;
+    const ref = target ? `pod/${target.metadata.name}` : s.ref;
+    const kl = (container: string, args: string[]) => capture(["kubectl", "--kubeconfig", this.cfg.kubeconfig, "-n", this.cfg.ns, "logs", ref, "-c", container, ...args]);
+    const r = await kl(c, kubectlArgs(o));
+    // Xem mặc định container chính: kèm đuôi log initContainer (vd. migrate) để thấy migration/seed của lần khởi động
+    const extra = s.extraLog && !o.container && !o.previous && c === s.container ? await kl(s.extraLog, ["--tail=60"]) : null;
+    const text = (extra?.code === 0 && extra.text.trim() ? `── ${s.extraLog} (60 dòng cuối)\n${extra.text.trim()}\n── ${s.container}\n` : "") + r.text;
+    return { pod: target?.metadata.name ?? s.ref, pods, container: c, containers, svc: `${ref} -c ${c}`, text, truncated: r.truncated };
   }
   async restart(key: string, who: string) {
     const s = this.cfg.services.find((x) => x.key === key && x.restart);

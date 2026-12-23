@@ -102,5 +102,5 @@ ${topbar(o, "env", crumb)}
       <div id="tab-hist" class="feed" hidden><div class="empty">Đang tải…</div></div>
     </section>
   </aside>
-</main>${dialog}<script src="/s/${esc(o.kind)}.js"></script></body></html>`;
+</main>${dialog}<script src="/s/${esc(o.kind)}.js"></script><script src="/s/logview.js"></script></body></html>`;
 }

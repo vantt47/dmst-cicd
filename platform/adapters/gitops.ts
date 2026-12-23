@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { act, keepAlive, must, pipe, run, secret, PREVIEW, type Log } from "../lib";
 import { Repo } from "../repo";
 import { checkOf, type Job } from "../queue";
+import { k8sQuery, logOpts, tailText } from "./logs";
 import type { EnvAdapter } from "./types";
 
 export type GitopsService = {
@@ -66,7 +67,7 @@ export class GitopsAdapter implements EnvAdapter {
   private async k8s(path: string, init: RequestInit & { contentType?: string } = {}) {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (init.contentType) headers["Content-Type"] = init.contentType;
-    const r = await fetch(this.K8S + path, { ...init, headers, signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(this.K8S + path, { ...init, headers, signal: AbortSignal.timeout(path.includes("/log?") ? 60_000 : 15_000) });
     if (!r.ok) throw new Error(`k8s ${init.method ?? "GET"} ${path}: ${r.status} ${(await r.text()).slice(0, 300)}`);
     return path.includes("/log?") ? r.text() : r.json();
   }
@@ -261,12 +262,16 @@ export class GitopsAdapter implements EnvAdapter {
     const d: any = await this.k8s(`/apis/apps/v1/namespaces/${s.ns}/deployments/${s.deploy}`);
     const sel = Object.entries(d.spec.selector.matchLabels).map(([k, v]) => `${k}=${v}`).join(",");
     const list: any = await this.k8s(`/api/v1/namespaces/${s.ns}/pods?labelSelector=${encodeURIComponent(sel)}`);
-    const target = list.items.find((x: any) => x.metadata.name === q.get("pod")) ?? list.items[0];
+    const o = logOpts(q);
+    const items: any[] = list.items;
+    const target = items.find((x: any) => x.metadata.name === o.pod) ?? items.find((x: any) => !x.metadata.deletionTimestamp) ?? items[0];
     if (!target) throw new Error("Không có pod");
-    const c = s.init ?? s.container!;
-    const prev = q.get("previous") === "1" ? "&previous=true" : "";
-    const text = await this.k8s(`/api/v1/namespaces/${s.ns}/pods/${target.metadata.name}/log?container=${c}&tailLines=400&timestamps=true${prev}`).catch((e) => String(e.message));
-    return { pod: target.metadata.name, container: c, text };
+    const containers: string[] = [...(target.spec.initContainers ?? []), ...target.spec.containers].map((c: any) => c.name);
+    const def = s.init ?? s.container!;
+    const c = o.container && containers.includes(o.container) ? o.container : def;
+    const raw = await this.k8s(`/api/v1/namespaces/${s.ns}/pods/${target.metadata.name}/log?${k8sQuery(o, c)}`).catch((e) => String(e.message));
+    const { text, truncated } = tailText(raw);
+    return { pod: target.metadata.name, pods: items.map((x: any) => x.metadata.name), container: c, containers, svc: `${target.metadata.name}/${c}`, text, truncated };
   }
 
   // ---------------- Trạng thái ----------------

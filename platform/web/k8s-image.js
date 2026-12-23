@@ -398,21 +398,10 @@ function showJob(id) {
 }
 
 // ---------- Log pod ----------
-async function showLog(key, previous) {
+// Xem log: trình xem dùng chung web/logview.js (số dòng, khoảng thời gian, pod/container, lọc, tải về)
+function showLog(key) {
   const s = S.cum.services.find((x) => x.key === key);
-  openDlg(esc(s.label) + ' <span class="muted light">· log</span>', '<pre class="term"><span class="l-dim">Đang tải…</span></pre>', "", { wide: true, term: true });
-  try {
-    const r = await api("/api/logs?svc=" + encodeURIComponent(key) + (previous ? "&previous=1" : ""));
-    const lines = (r.text || "(trống)").split("\n").map((l) => l.replace(/^(\d{4}-\d\d-\d\dT[\d:]+)\.\d+Z /, "$1 "));
-    $("#dlg-body").innerHTML = '<pre class="term">' + lines.map((l) => /error|exception|fatal|✗/i.test(l) ? '<span class="l-bad">' + esc(l) + "</span>" : esc(l)).join("\n") + "</pre>";
-    $("#dlg-foot").innerHTML = '<span class="muted push-left">' + esc(r.svc) + "</span>"
-      + '<button class="btn btn-sm btn-ghost" data-prev>' + (previous ? "Lần chạy hiện tại" : "Lần chạy trước (sau crash)") + "</button>"
-      + '<button class="btn btn-sm" data-reload>' + ICON.restart + "Tải lại</button>";
-    $("#dlg-foot [data-prev]").onclick = () => showLog(key, !previous);
-    $("#dlg-foot [data-reload]").onclick = () => showLog(key, previous);
-    const b = $("#dlg-body");
-    b.scrollTop = b.scrollHeight;
-  } catch (e) { $("#dlg-body").innerHTML = '<pre class="term"><span class="l-bad">' + esc(e.message) + "</span></pre>"; }
+  openLogView(key, s ? s.label : key);
 }
 
 // ---------- Đổi bản (thẻ đã dựng, còn trên GHCR) ----------

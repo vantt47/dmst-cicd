@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { act, must, pipe, run, shq, PREVIEW, type Log, type RunOpts } from "../lib";
 import type { Repo } from "../repo";
 import { busyJobs, checkOf, type Job } from "../queue";
+import { capture, composeArgs, logOpts, MAX_BYTES } from "./logs";
 import type { EnvAdapter, JobOption } from "./types";
 
 export type SshComposeCfg = {
@@ -137,9 +138,15 @@ export class SshComposeAdapter implements EnvAdapter {
     const s = SERVICES.find((x) => x.key === q.get("svc"));
     if (!s) throw new Error("Dịch vụ không hợp lệ");
     const m = await this.may();
-    const svc = s.key === "web" ? (m.mau ? `web-${m.mau}` : "web-xanh web-luc") : s.key;
-    const r = await this.ssh(`cd ${this.RD} && docker compose logs --no-color --timestamps --tail 400 ${svc} 2>&1`, { quiet: true });
-    return { svc, text: r.out };
+    const o = logOpts(q);
+    // Web có hai màu: mặc định màu đang chạy, chọn được màu kia (bản trước) qua `pod`
+    const pods = s.key === "web" ? ["web-xanh", "web-luc"] : [];
+    const svc = s.key === "web" ? (o.pod && pods.includes(o.pod) ? o.pod : m.mau ? `web-${m.mau}` : "web-xanh web-luc") : s.key;
+    const r = await capture(this.sshCmd(`cd ${this.RD} && docker compose logs ${composeArgs(o)} ${svc} 2>&1 | tail -c ${MAX_BYTES}`), 120_000);
+    // tail -c trên máy đã cắt: bỏ dòng đầu (có thể bị cắt giữa chừng), báo đã cắt
+    const cut = r.truncated || r.text.length > MAX_BYTES * 0.9;
+    const text = cut ? r.text.slice(r.text.indexOf("\n") + 1) : r.text;
+    return { svc, pod: pods.length ? svc : undefined, pods, text, truncated: cut, noPrevious: true };
   }
   async restart(key: string, who: string) {
     const s = SERVICES.find((x) => x.key === key && x.restart);

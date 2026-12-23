@@ -17,6 +17,7 @@ import { basename, dirname, join } from "node:path";
 import { act, keepAlive, must, pipe, run, PREVIEW, type Log, type RunOpts } from "../lib";
 import type { Repo } from "../repo";
 import { busyJobs, checkOf, type Job } from "../queue";
+import { k8sQuery, logOpts, tailText } from "./logs";
 import type { EnvAdapter, JobOption } from "./types";
 
 export type K8sImageCfg = {
@@ -83,7 +84,7 @@ export class K8sImageAdapter implements EnvAdapter {
 
   // ---------------- Kubernetes ----------------
   private async k8s(path: string) {
-    const r = await fetch(this.K8S + path, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(this.K8S + path, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(path.includes("/log?") ? 60_000 : 15_000) });
     if (!r.ok) throw new Error(`k8s GET ${path}: ${r.status} ${(await r.text()).slice(0, 300)}`);
     return path.includes("/log?") ? r.text() : r.json();
   }
@@ -209,12 +210,15 @@ export class K8sImageAdapter implements EnvAdapter {
     const { ns } = this.cfg;
     const list: any = await this.k8s(`/api/v1/namespaces/${ns}/pods?labelSelector=${encodeURIComponent(`app=${key}`)}`);
     const pods = (list.items as any[]).filter((p) => !p.metadata.deletionTimestamp);
-    const target = pods.find((p) => p.metadata.name === q.get("pod")) ?? pods[0];
+    const o = logOpts(q);
+    const target = pods.find((p) => p.metadata.name === o.pod) ?? pods[0];
     if (!target) throw new Error("Không có pod");
-    const c = key === "app" ? "app" : target.spec.containers[0].name;
-    const prev = q.get("previous") === "1" ? "&previous=true" : "";
-    const text = await this.k8s(`/api/v1/namespaces/${ns}/pods/${target.metadata.name}/log?container=${c}&tailLines=400&timestamps=true${prev}`).catch((e) => String(e.message));
-    return { pod: target.metadata.name, container: c, svc: `${target.metadata.name}/${c}`, text };
+    const containers: string[] = [...(target.spec.initContainers ?? []), ...target.spec.containers].map((c: any) => c.name);
+    const def = key === "app" ? "app" : target.spec.containers[0].name;
+    const c = o.container && containers.includes(o.container) ? o.container : def;
+    const raw = await this.k8s(`/api/v1/namespaces/${ns}/pods/${target.metadata.name}/log?${k8sQuery(o, c)}`).catch((e) => String(e.message));
+    const { text, truncated } = tailText(raw);
+    return { pod: target.metadata.name, pods: pods.map((p) => p.metadata.name), container: c, containers, svc: `${target.metadata.name}/${c}`, text, truncated };
   }
   async restart(key: string, who: string) {
     if (key !== "app") throw new Error("Service này không khởi động lại được từ trang");
