@@ -76,5 +76,5 @@ export function pageHtml(o: { user?: string; error?: string; name?: string } & P
 </main>
 <dialog id="dlg"><div class="dlg-h"><div class="dlg-title" id="dlg-title"></div><button class="icon-btn" id="dlg-close" aria-label="Đóng"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div class="dlg-b" id="dlg-body"></div><div class="dlg-f" id="dlg-foot"></div></dialog>
 <div id="toasts"></div>
-<script src="/app.js"></script></body></html>`;
+<script src="/app.js"></script><script src="/logview.js"></script></body></html>`;
 }

@@ -1,6 +1,7 @@
 "use strict";
 // Xem log service trên server, dùng chung cho mọi trang môi trường (web/<kind>.js gọi openLogView). Nạp SAU <kind>.js và
-// dùng các hàm chung của nó ($, $$, esc, api, openDlg, ICON, BASE). Server: GET <base>/api/logs (platform/adapters/logs.ts).
+// dùng các hàm chung của nó ($, esc, api, openDlg, ICON, BASE nếu có). Các trang riêng cũ (stg-deploy, dnso-stg, ...) cũng nạp
+// tệp này (/logview.js) với app.js của chúng. Server: GET <base>/api/logs (platform/adapters/logs.ts).
 // Tuỳ chọn: số dòng, khoảng thời gian, pod, container (gồm initContainer), lần chạy trước, lọc chữ, tự cập nhật, tải về.
 const LV_LINES = [["200", "200 dòng"], ["1000", "1 000 dòng"], ["5000", "5 000 dòng"], ["20000", "20 000 dòng"], ["all", "Tất cả"]];
 const LV_SINCE = [["", "Mọi lúc"], ["15m", "15 phút qua"], ["1h", "1 giờ qua"], ["6h", "6 giờ qua"], ["24h", "24 giờ qua"], ["3d", "3 ngày qua"], ["7d", "7 ngày qua"]];
@@ -106,7 +107,7 @@ function lvDownload() {
   if (!LV?.r) return;
   const { all, shown } = lvLines();
   const lines = shown.length === all.length ? (LV.r.text || "") : shown.join("\n") + "\n";
-  const proj = (BASE.split("/")[2] || "du-an") + "-" + (BASE.split("/")[3] || "");
+  const proj = typeof BASE === "string" && BASE ? BASE.split("/").filter(Boolean).slice(1).join("-") : location.hostname.split(".")[0];
   const t = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
   const name = [proj, LV.svc, LV.r.pod && LV.r.pod !== LV.r.svc ? String(LV.r.pod).replace(/^pod\//, "") : "", LV.r.container || "", t].filter(Boolean).join("_").replace(/[^\w.-]+/g, "-") + ".log";
   const a = document.createElement("a");

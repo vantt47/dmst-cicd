@@ -359,24 +359,10 @@ function showJob(id) {
 }
 
 // ---------- Log pod ----------
-async function showLog(key, pod, previous) {
+// Xem log: trình xem dùng chung platform/web/logview.js (số dòng, khoảng thời gian, pod/container, lọc, tải về)
+function showLog(key) {
   const s = S.services.find((x) => x.key === key);
-  const head = esc(s.label) + ' <span class="muted light">· log</span>';
-  openDlg(head, '<pre class="term"><span class="l-dim">Đang tải…</span></pre>', "", { wide: true, term: true });
-  try {
-    const r = await api("/api/logs?svc=" + encodeURIComponent(key) + (pod ? "&pod=" + encodeURIComponent(pod) : "") + (previous ? "&previous=1" : ""));
-    const lines = (r.text || "(trống)").split("\n").map((l) => l.replace(/^(\d{4}-\d\d-\d\dT[\d:]+)\.\d+Z /, "$1 "));
-    $("#dlg-body").innerHTML = '<pre class="term">' + lines.map((l) => { const c = /error|exception|fatal/i.test(l) ? "l-bad" : ""; return c ? '<span class="' + c + '">' + esc(l) + "</span>" : esc(l); }).join("\n") + "</pre>";
-    const pods = s.pods.map((p) => p.name);
-    $("#dlg-foot").innerHTML = (pods.length > 1 ? '<div class="pod-switch push-left">' + pods.map((p) => '<button class="btn btn-sm' + (p === r.pod ? " btn-primary" : "") + '" data-pod="' + esc(p) + '">' + esc(p.split("-").pop()) + "</button>").join("") + "</div>" : "")
-      + '<button class="btn btn-sm btn-ghost" data-prev>' + (previous ? "Lần chạy hiện tại" : "Lần chạy trước (sau crash)") + "</button>"
-      + '<button class="btn btn-sm" data-reload>' + ICON.restart + "Tải lại</button>";
-    $$("#dlg-foot [data-pod]").forEach((b) => (b.onclick = () => showLog(key, b.dataset.pod, previous)));
-    $("#dlg-foot [data-prev]").onclick = () => showLog(key, r.pod, !previous);
-    $("#dlg-foot [data-reload]").onclick = () => showLog(key, r.pod, previous);
-    const b = $("#dlg-body");
-    b.scrollTop = b.scrollHeight;
-  } catch (e) { $("#dlg-body").innerHTML = '<pre class="term"><span class="l-bad">' + esc(e.message) + "</span></pre>"; }
+  openLogView(key, s ? s.label : key);
 }
 
 // ---------- Đổi bản (deploy thẻ có sẵn) ----------

@@ -29,13 +29,15 @@ import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypt
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pageHtml } from "./ui";
+import { capture, composeArgs, logOpts, MAX_BYTES } from "../platform/adapters/logs";
 import { newCheck, runCheck, type CheckRun } from "./kiem-tra";
 
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
 const STATIC: Record<string, [Buffer, string]> = {
   // Giao diện dùng chung bộ CSS với stg-deploy (cùng repo dmst-cicd), thêm vài dòng riêng ở dnso.css.
-  "/app.css": [Buffer.concat([readFileSync(join(import.meta.dir, "..", "stg-deploy", "app.css")), Buffer.from("\n"), asset("dnso.css")]), "text/css; charset=utf-8"],
+  "/app.css": [Buffer.concat([readFileSync(join(import.meta.dir, "..", "stg-deploy", "app.css")), Buffer.from("\n"), asset("dnso.css"), Buffer.from("\n"), readFileSync(join(import.meta.dir, "..", "platform", "web", "logview.css"))]), "text/css; charset=utf-8"],
   "/app.js": [asset("app.js"), "text/javascript; charset=utf-8"],
+  "/logview.js": [readFileSync(join(import.meta.dir, "..", "platform", "web", "logview.js")), "text/javascript; charset=utf-8"],
   "/logo.svg": [asset("logo.svg"), "image/svg+xml"],
 };
 
@@ -667,11 +669,14 @@ const server = Bun.serve({
         if (p === "/api/logs") {
           const s = SERVICES.find((x) => x.key === url.searchParams.get("svc"));
           if (!s) return json({ error: "Dịch vụ không hợp lệ" }, 400);
-          // Web: màu đang chạy (hoặc màu chạy gần nhất)
-          const may = await mayStaging();
-          const svc = s.key === "web" ? (may.mau ? `web-${may.mau}` : "web-xanh web-luc") : s.key;
-          const r = await ssh(`cd ${RD} && docker compose logs --no-color --timestamps --tail 400 ${svc} 2>&1`, { quiet: true });
-          return json({ svc, text: r.out });
+          const o = logOpts(url.searchParams);
+          // Web có hai màu: mặc định màu đang chạy, chọn được màu kia (bản trước)
+          const pods = s.key === "web" ? ["web-xanh", "web-luc"] : [];
+          const may = s.key === "web" ? await mayStaging() : null;
+          const svc = s.key === "web" ? (o.pod && pods.includes(o.pod) ? o.pod : may!.mau ? `web-${may!.mau}` : "web-xanh web-luc") : s.key;
+          const r = await capture([...SSH, `cd ${RD} && docker compose logs ${composeArgs(o)} ${svc} 2>&1 | tail -c ${MAX_BYTES}`], 120_000);
+          const cut = r.truncated || r.text.length > MAX_BYTES * 0.9;
+          return json({ svc, pod: pods.length ? svc : undefined, pods, text: cut ? r.text.slice(r.text.indexOf("\n") + 1) : r.text, truncated: cut, noPrevious: true });
         }
         return json({ error: "Không tìm thấy" }, 404);
       }

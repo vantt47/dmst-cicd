@@ -21,13 +21,15 @@ import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypt
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pageHtml } from "./ui";
+import { k8sQuery, logOpts, tailText } from "../platform/adapters/logs";
 import { newCheck, runCheck, type CheckRun } from "./checks";
 
 // Tệp tĩnh cùng thư mục, đọc 1 lần lúc chạy
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
 const STATIC: Record<string, [Buffer, string]> = {
-  "/app.css": [asset("app.css"), "text/css; charset=utf-8"],
+  "/app.css": [Buffer.concat([asset("app.css"), Buffer.from("\n"), readFileSync(join(import.meta.dir, "..", "platform", "web", "logview.css"))]), "text/css; charset=utf-8"],
   "/app.js": [asset("app.js"), "text/javascript; charset=utf-8"],
+  "/logview.js": [readFileSync(join(import.meta.dir, "..", "platform", "web", "logview.js")), "text/javascript; charset=utf-8"],
   "/logo.svg": [asset("logo-thihub.svg"), "image/svg+xml"],
   "/login.js": [asset("login.js"), "text/javascript; charset=utf-8"],
 };
@@ -854,12 +856,15 @@ const server = Bun.serve({
           const d: any = await k8s(`/apis/apps/v1/namespaces/${svc.ns}/deployments/${svc.deploy}`);
           const sel = Object.entries(d.spec.selector.matchLabels).map(([k, v]) => `${k}=${v}`).join(",");
           const list: any = await k8s(`/api/v1/namespaces/${svc.ns}/pods?labelSelector=${encodeURIComponent(sel)}`);
-          const target = list.items.find((x: any) => x.metadata.name === url.searchParams.get("pod")) ?? list.items[0];
+          // Tuỳ chọn số dòng, khoảng thời gian, pod, container: platform/adapters/logs.ts (trình xem /logview.js)
+          const o = logOpts(url.searchParams);
+          const items: any[] = list.items;
+          const target = items.find((x: any) => x.metadata.name === o.pod) ?? items.find((x: any) => !x.metadata.deletionTimestamp) ?? items[0];
           if (!target) return json({ error: "Không có pod" }, 404);
-          const c = svc.init ?? svc.container!;
-          const prev = url.searchParams.get("previous") === "1" ? "&previous=true" : "";
-          const text = await k8s(`/api/v1/namespaces/${svc.ns}/pods/${target.metadata.name}/log?container=${c}&tailLines=400&timestamps=true${prev}`).catch((e) => String(e.message));
-          return json({ pod: target.metadata.name, container: c, text });
+          const containers: string[] = [...(target.spec.initContainers ?? []), ...target.spec.containers].map((x: any) => x.name);
+          const c = o.container && containers.includes(o.container) ? o.container : svc.init ?? svc.container!;
+          const { text, truncated } = tailText(await k8s(`/api/v1/namespaces/${svc.ns}/pods/${target.metadata.name}/log?${k8sQuery(o, c)}`).catch((e) => String(e.message)));
+          return json({ pod: target.metadata.name, pods: items.map((x: any) => x.metadata.name), container: c, containers, svc: `${target.metadata.name}/${c}`, text, truncated });
         }
         return json({ error: "Không tìm thấy" }, 404);
       }

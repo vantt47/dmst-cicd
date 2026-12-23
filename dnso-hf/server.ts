@@ -26,12 +26,14 @@ import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypt
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pageHtml } from "./ui";
+import { capture, composeArgs, logOpts, MAX_BYTES } from "../platform/adapters/logs";
 
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
 const STATIC: Record<string, [Buffer, string]> = {
   // Giao diện dùng chung bộ CSS với stg-deploy (cùng repo dmst-cicd) + vài dòng riêng của dnso-stg.
-  "/app.css": [Buffer.concat([readFileSync(join(import.meta.dir, "..", "stg-deploy", "app.css")), Buffer.from("\n"), readFileSync(join(import.meta.dir, "..", "dnso-stg", "dnso.css"))]), "text/css; charset=utf-8"],
+  "/app.css": [Buffer.concat([readFileSync(join(import.meta.dir, "..", "stg-deploy", "app.css")), Buffer.from("\n"), readFileSync(join(import.meta.dir, "..", "dnso-stg", "dnso.css")), Buffer.from("\n"), readFileSync(join(import.meta.dir, "..", "platform", "web", "logview.css"))]), "text/css; charset=utf-8"],
   "/app.js": [asset("app.js"), "text/javascript; charset=utf-8"],
+  "/logview.js": [readFileSync(join(import.meta.dir, "..", "platform", "web", "logview.js")), "text/javascript; charset=utf-8"],
   "/logo.svg": [readFileSync(join(import.meta.dir, "..", "dnso-stg", "logo.svg")), "image/svg+xml"],
 };
 const BUILD_SCRIPT = asset(join("vps", "build-tu-git.sh")).toString("utf8").replace(/\r\n/g, "\n");
@@ -548,8 +550,10 @@ const server = Bun.serve({
         if (p === "/api/logs") {
           const s = SERVICES.find((x) => x.key === url.searchParams.get("svc"));
           if (!s) return json({ error: "Dịch vụ không hợp lệ" }, 400);
-          const r = await ssh(`cd ${RD} && docker compose logs --no-color --timestamps --tail 400 ${s.key} 2>&1`, { quiet: true });
-          return json({ svc: s.key, text: r.out });
+          const o = logOpts(url.searchParams);
+          const r = await capture([...SSH, `cd ${RD} && docker compose logs ${composeArgs(o)} ${s.key} 2>&1 | tail -c ${MAX_BYTES}`], 120_000);
+          const cut = r.truncated || r.text.length > MAX_BYTES * 0.9;
+          return json({ svc: s.key, text: cut ? r.text.slice(r.text.indexOf("\n") + 1) : r.text, truncated: cut, noPrevious: true });
         }
         return json({ error: "Không tìm thấy" }, 404);
       }

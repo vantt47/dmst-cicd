@@ -1,0 +1,9 @@
+/* Trình xem log (web/logview.js) */
+#dlg.logdlg { width: min(1280px, 96vw); height: 88vh; }
+.logbar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: #16253a; border-bottom: 1px solid #263a55; }
+.logbar select, .logbar input[type=search] { height: 30px; font: inherit; font-size: 13px; padding: 0 8px; border: 1px solid #33496a; border-radius: 6px; background: #0f1b2b; color: #d5deea; }
+.logbar input[type=search] { flex: 1; min-width: 180px; width: auto; }
+.logbar .lv-chk { color: #c3cedd; }
+.lv-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; cursor: pointer; }
+pre.term .l-warn { color: #f3c66b; }
+pre.term mark { background: #f3c66b; color: #13233a; border-radius: 2px; }

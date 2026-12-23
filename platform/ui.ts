@@ -4,7 +4,7 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 type Page = { user: string; picture?: string | null; sysAdmin: boolean; canManage: boolean; preview: boolean; error?: string };
 
 const head = (title: string, gis = false) => `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · DMST CI/CD</title><link rel="icon" href="/s/logo-thihub.svg"><link rel="stylesheet" href="/s/app.css"><link rel="stylesheet" href="/s/platform.css"><meta name="robots" content="noindex,nofollow">${gis ? `
+<title>${esc(title)} · DMST CI/CD</title><link rel="icon" href="/s/logo-thihub.svg"><link rel="stylesheet" href="/s/app.css"><link rel="stylesheet" href="/s/platform.css"><link rel="stylesheet" href="/s/logview.css"><meta name="robots" content="noindex,nofollow">${gis ? `
 <script src="https://accounts.google.com/gsi/client" async></script><script src="/s/login.js" defer></script>` : ""}</head>`;
 
 const previewBar = (o: { preview: boolean }) => o.preview

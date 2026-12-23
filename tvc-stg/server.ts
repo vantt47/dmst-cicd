@@ -34,13 +34,15 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rea
 import { join } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { pageHtml } from "./ui";
+import { kubectlLogs } from "../platform/adapters/logs";
 import { newCheck, runCheck, type CheckRun } from "./kiem-tra";
 
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
 const STATIC: Record<string, [Buffer, string]> = {
   // Giao diện dùng chung bộ CSS với stg-deploy (cùng repo dmst-cicd), thêm vài dòng riêng ở tvc.css.
-  "/app.css": [Buffer.concat([readFileSync(join(import.meta.dir, "..", "stg-deploy", "app.css")), Buffer.from("\n"), asset("tvc.css")]), "text/css; charset=utf-8"],
+  "/app.css": [Buffer.concat([readFileSync(join(import.meta.dir, "..", "stg-deploy", "app.css")), Buffer.from("\n"), asset("tvc.css"), Buffer.from("\n"), readFileSync(join(import.meta.dir, "..", "platform", "web", "logview.css"))]), "text/css; charset=utf-8"],
   "/app.js": [asset("app.js"), "text/javascript; charset=utf-8"],
+  "/logview.js": [readFileSync(join(import.meta.dir, "..", "platform", "web", "logview.js")), "text/javascript; charset=utf-8"],
   "/logo.svg": [asset("logo.svg"), "image/svg+xml"],
 };
 
@@ -764,9 +766,8 @@ const server = Bun.serve({
         if (p === "/api/logs") {
           const s = SERVICES.find((x) => x.key === url.searchParams.get("svc"));
           if (!s) return json({ error: "Dịch vụ không hợp lệ" }, 400);
-          const target = s.key === "app" ? ["deploy/app", "-c", "app"] : ["pod/db-0"];
-          const r = await kc(["logs", ...target, "--timestamps", "--tail=400"], { quiet: true });
-          return json({ svc: target[0], text: r.out });
+          // Tuỳ chọn số dòng, khoảng thời gian, pod, container: platform/adapters/logs.ts (trình xem /logview.js)
+          return json(await kubectlLogs(url.searchParams, { kubeconfig: KUBECONFIG, ns: NS, app: s.key, container: s.key === "app" ? "app" : undefined, ref: s.key === "app" ? "deploy/app" : "pod/db-0" }));
         }
         return json({ error: "Không tìm thấy" }, 404);
       }
