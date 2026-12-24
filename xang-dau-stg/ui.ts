@@ -13,7 +13,7 @@ export function pageHtml(o: { user?: string; error?: string; name?: string } & P
   <img class="login-logo" src="/logo.svg" alt="HTPetro">
   <form method="post" action="/login" class="login-card">
     <h1>Staging HTPetro</h1>
-    <p class="muted">Kiểm tra, build và triển khai lên ht-xang.dmst.vn</p>
+    <p class="muted">Kiểm tra, build và triển khai lên htpetro.dmst.vn</p>
     ${o.error ? `<div class="alert alert-bad">${esc(o.error)}</div>` : ""}
     <label class="field"><span>Tên của bạn</span>
       <input name="name" required minlength="2" maxlength="40" autocomplete="nickname" value="${esc(o.name ?? "")}" placeholder="Nguyễn Văn An" autofocus></label>

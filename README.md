@@ -135,7 +135,7 @@ powershell -ExecutionPolicy Bypass -File thuy-san-stg\start.ps1 -Install
 ## xang-dau-stg
 
 Trang CI/CD staging cho HTPetro (KHCN-Thanh-Hoa/ql-xang-dau, quản lý chuỗi cây xăng): https://stg-deploy-xang-dau.dmst.vn
-→ staging https://ht-xang.dmst.vn (namespace `stg-xang-dau` trên cụm k3s staging chung, pod api/worker/web trên `tt-dmst-03`).
+→ staging https://htpetro.dmst.vn (namespace `stg-xang-dau` trên cụm k3s staging chung, pod api/worker/web trên `tt-dmst-03`).
 
 - Chạy trên PC quản trị (Windows, Bun, Docker Desktop, kubectl + `C:\Users\Admin\.kube\tmdt-staging.yaml` qua Tailscale,
   SSH alias `DMST_03` có `sudo -n k3s`, cloudflared), cổng 8106, thư mục làm việc `D:\DMST\xang-dau-stg-work`, Scheduled
