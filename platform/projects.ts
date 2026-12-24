@@ -47,6 +47,9 @@ const TS_MIGRATE = "DATABASE_URL=postgresql://seafoods_ci:seafoods_ci@127.0.0.1:
 const XD_DB_URL = "postgresql://postgres:ci-only-password@127.0.0.1:5432/htpetro";
 const XD_MIGRATE = "npx prisma migrate deploy > /tmp/migrate.log 2>&1; rc=$?; cat /tmp/migrate.log; exit $rc";
 const XD_SEED = "SEED_SYSADMIN_USERNAME=ci-sysadmin SEED_SYSADMIN_PASSWORD=ci-only-Password-123 SEED_SYSADMIN_FULL_NAME='Quản trị CI'";
+// = futuretech-stg/kiem-tra.ts: DB tạm của lượt kiểm tra (không phải bí mật)
+const FT_DB_URL = "postgresql://postgres:ci-only-password@127.0.0.1:5432/postgres?schema=public";
+const FT_SEED = "SEED_ADMIN_EMAIL=ci-admin@example.com SEED_ADMIN_USERNAME=ciadmin SEED_ADMIN_PASSWORD=ci-only-Password-123 SEED_ADMIN_FULL_NAME='Quản trị CI' npx prisma db seed";
 const pkgGroup = (key: string) => ({
   key, label: key, dir: `${M}/${key}`,
   steps: [
@@ -358,6 +361,73 @@ export const PROJECTS: ProjectDef[] = [
             { key: "worker", label: "Worker", note: "Đồng bộ SGas, M-Invoice · ảnh api, Recreate · PVC storage", ref: "deploy/worker", container: "worker", restart: true },
             { key: "web", label: "Web", note: "Caddy: giao diện + chuyển /api sang api", ref: "deploy/web", container: "web", restart: true },
             { key: "postgres", label: "PostgreSQL 16", note: "StatefulSet postgres trên sangd-stg-01", ref: "sts/postgres", container: "postgres" },
+          ],
+        },
+      },
+    ],
+  },  {
+    // FutureTech (quản lý trung tâm: CRM tuyển sinh, LMS): CI = futuretech-stg/kiem-tra.ts; staging trên cụm k3s chung, ảnh nạp
+    // thẳng vào containerd của sangd-stg-01 (SANGD_STG_01, không registry), như infra/k8s/README.md của kho. Trang riêng chạy
+    // thật: futuretech-stg (stg-deploy-futuretech.dmst.vn), thêm 24/12/2026.
+    id: "futuretech", name: "FutureTech", logo: "logo-futuretech.svg",
+    repoUrl: E.FUTURETECH_REPO_URL ?? "git@github-tt47:KHCN-Thanh-Hoa/futuretech-cds.git", ghRepo: "KHCN-Thanh-Hoa/futuretech-cds",
+    reference: "D:/DMST/futuretech-stg-work/repo",
+    autoCheck: ["main"],
+    legacyChecksDir: "D:/DMST/futuretech-stg-work/checks",
+    ci: {
+      name: "ftci", dockerDir: join(CI_DIR, "futuretech"), workdir: "/w", cpus: 6, memory: "8g",
+      cache: "ftci-npm-cache:/root/.npm", firstGroupFirst: true,
+      sidecar: {
+        image: "postgres:18-alpine", memory: "1g",
+        runArgs: ["-e", "POSTGRES_PASSWORD=ci-only-password", "-e", "TZ=Asia/Ho_Chi_Minh", "--tmpfs", "/var/lib/postgresql"],
+        cmd: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"],
+      },
+      groups: [
+        { key: "cai-dat", label: "Cài đặt", steps: [{ name: "npm ci", sh: TVC_NPM_CI, retry: 1, timeoutMin: 15 }] },
+        { key: "api", label: "API", env: { DATABASE_URL: FT_DB_URL }, steps: [
+          { name: "prisma generate", sh: "npm run db:generate -w apps/api", timeoutMin: 5 },
+          { name: "Lint (eslint)", sh: "npm run lint -w apps/api", timeoutMin: 10 },
+          { name: "Định dạng (prettier --check, chỉ cảnh báo)", sh: "npm run format:check -w apps/api", allowFail: true, timeoutMin: 5 },
+          { name: "Typecheck (tsc --noEmit)", sh: "npm run typecheck -w apps/api", timeoutMin: 10 },
+          { name: "Build (nest build)", sh: "npm run build -w apps/api", timeoutMin: 10 },
+          { name: "Chờ CSDL kiểm thử", sh: "for i in $(seq 1 60); do pg_isready -q && exit 0; sleep 1; done; exit 1", timeoutMin: 2 },
+          { name: "Migration trên Postgres 18 sạch", sh: XD_MIGRATE, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Migration lần 2 (không còn gì để chạy)", sh: `(${XD_MIGRATE}) && grep -q 'No pending migrations' /tmp/migrate.log`, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Seed (như initContainer migrate)", sh: FT_SEED, dir: "/w/apps/api", timeoutMin: 5 },
+          { name: "Seed lần 2 (chạy lại được)", sh: FT_SEED, dir: "/w/apps/api", timeoutMin: 5 },
+        ] },
+        { key: "web", label: "Web", steps: [
+          { name: "Lint (oxlint)", sh: "npm run lint -w apps/web", timeoutMin: 5 },
+          { name: "Build (tsc -b + vite build)", sh: "npm run build -w apps/web", timeoutMin: 10 },
+        ] },
+      ],
+    },
+    envs: [
+      {
+        id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://stg-futuretech.dmst.vn",
+        notify: {
+          duAn: "FutureTech", moiTruong: "staging", trang: "https://stg-futuretech.dmst.vn",
+          ok: "Staging FutureTech đã cập nhật bản mới, mời mọi người vào kiểm tra",
+          fail: "Cập nhật staging FutureTech thất bại: vẫn chạy bản cũ, đội kỹ thuật đang xử lý",
+        },
+        deploy: {
+          kind: "k8s-ctr", kubeconfig: E.FUTURETECH_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "stg-futuretech",
+          sshHost: E.FUTURETECH_SSH ?? "SANGD_STG_01", node: "sangd-stg-01",
+          site: "https://stg-futuretech.dmst.vn", healthPath: "/api/health", healthText: '"database":"up"', keepTags: 6,
+          images: [
+            { key: "api", repo: "futuretech-api", dockerfile: "apps/api/Dockerfile", dirContext: true },
+            { key: "web", repo: "futuretech-web", dockerfile: "infra/web.Dockerfile", dirContext: true, webBundle: true, webRoot: "/srv" },
+          ],
+          // initContainer migrate (cùng ảnh api) chạy prisma migrate deploy + prisma db seed trước khi api mới nhận truy cập
+          rollout: [
+            { deploy: "api", containers: { migrate: "api", api: "api" }, timeoutSec: 420 },
+            { deploy: "web", containers: { web: "web" }, timeoutSec: 180 },
+          ],
+          services: [
+            { key: "api", label: "API", note: "NestJS · initContainer migrate chạy migration + seed · PVC storage", ref: "deploy/api", container: "api", restart: true, extraLog: "migrate" },
+            { key: "web", label: "Web", note: "Caddy: giao diện + chuyển /api sang api", ref: "deploy/web", container: "web", restart: true },
+            { key: "postgres", label: "PostgreSQL 18", note: "StatefulSet postgres, PVC data-postgres-0", ref: "sts/postgres", container: "postgres" },
+            { key: "redis", label: "Redis", note: "Bộ đếm rate limit, không PVC", ref: "deploy/redis", container: "redis", restart: true },
           ],
         },
       },

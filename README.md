@@ -10,7 +10,7 @@ Mỗi lượt triển khai xong gửi một tin kết quả vào nhóm Nhắn ti
   nghiệp số** ở cột phải: dán link nhóm (sao chép trên thanh địa chỉ, dạng `https://dmst.dnso.vn/nhan-tin/<mã>`) rồi bấm
   **Lưu và gửi thử**. Máy chủ kiểm tài khoản gửi tin có trong nhóm, gửi ngay một tin thử, đạt mới lưu. Dùng được ngay, không
   phải khởi động lại gì.
-- Cả nền tảng lẫn các trang CI/CD cũ (stg-deploy, dnso-stg, tvc-stg, thuy-san-stg, xang-dau-stg) đọc chung
+- Cả nền tảng lẫn các trang CI/CD cũ (stg-deploy, dnso-stg, tvc-stg, thuy-san-stg, xang-dau-stg, futuretech-stg) đọc chung
   `D:/DMST/cicd-chung/bao-nhom.json` (khoá `<dự án>/<môi trường>`) ở mỗi lượt gửi; môi trường chưa dán link thì trang cũ
   dùng `DNSO_*` trong `secrets.json` riêng như trước ([platform/bao-nhom.ts](platform/bao-nhom.ts)).
 - Khoá API + người được thay mặt dùng chung một lần ở `D:/DMST/cicd-chung/secrets.json`
@@ -160,6 +160,33 @@ Trang CI/CD staging cho HTPetro (KHCN-Thanh-Hoa/ql-xang-dau, quản lý chuỗi 
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File xang-dau-stg\start.ps1 -Install
+```
+
+## futuretech-stg
+
+Trang CI/CD staging cho FutureTech (KHCN-Thanh-Hoa/futuretech-cds, quản lý trung tâm: CRM tuyển sinh, LMS):
+https://stg-deploy-futuretech.dmst.vn → staging https://stg-futuretech.dmst.vn (namespace `stg-futuretech` trên cụm k3s staging
+chung, mọi pod trên `sangd-stg-01`). Dựng theo khuôn xang-dau-stg; khác: không có worker, có Redis, Postgres 18.
+
+- Chạy trên PC quản trị (Windows, Bun, Docker Desktop, kubectl + `C:\Users\Admin\.kube\tmdt-staging.yaml` qua Tailscale,
+  SSH alias `SANGD_STG_01` có `sudo -n k3s`, cloudflared), cổng 8108, thư mục làm việc `D:\DMST\futuretech-stg-work`,
+  Scheduled Task `futuretech-stg`, tunnel `futuretech-stg-deploy` (tài khoản dmst.vn). Đăng nhập: tên + mật khẩu chung
+  `DEPLOY_PASSWORD` trong `secrets.json` (tự sinh lần chạy đầu).
+- **CI**: mỗi push vào `main` tự chạy Kiểm tra trong container dùng một lần ([futuretech-stg/kiem-tra.ts](futuretech-stg/kiem-tra.ts)):
+  `npm ci` trước, rồi song song API (prisma generate, eslint, typecheck, build, migration trên Postgres 18 sạch hai lần, seed
+  hai lần; prettier chỉ cảnh báo) và Web (oxlint, build). Kho chưa có kiểm thử tự động (jest/e2e) nên không có bước đó.
+- **CD**: commit đầu `main` qua kiểm tra thì tự Build & deploy (`AUTO_DEPLOY=0` để tắt): dựng `futuretech-api:stg-<sha7>`
+  (`apps/api/Dockerfile`), `futuretech-web:stg-<sha7>` (`infra/web.Dockerfile`) từ mã của commit giải nén ra thư mục tạm, nạp
+  thẳng vào containerd của SANGD_STG_01, rồi `kubectl set image` Deployment `api` (initContainer `migrate` chạy
+  `prisma migrate deploy && prisma db seed`) → chờ rollout → Deployment `web` → chờ rollout. Không lành thì `rollout undo`
+  (migration đã chạy không được hoàn tác). Kiểm `/api/health`, dọn ảnh cũ trên SANGD_STG_01 (giữ `KEEP_TAGS` = 6 thẻ).
+- **Đổi bản**: chạy lại một thẻ còn đủ ảnh trên SANGD_STG_01.
+- Manifest gốc và Secret `app-secrets`: `infra/k8s/staging/`, `infra/k8s/README.md` của kho futuretech-cds; trang chỉ đổi
+  ảnh/annotation trên các đối tượng đã có.
+- Nền tảng chung: dự án `futuretech` trong [platform/projects.ts](platform/projects.ts) (adapter `k8s-ctr`).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File futuretech-stg\start.ps1 -Install
 ```
 
 ## stg-deploy
