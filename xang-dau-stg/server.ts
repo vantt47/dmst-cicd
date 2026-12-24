@@ -1,5 +1,5 @@
 // Trang CI/CD staging của ql-xang-dau (KHCN-Thanh-Hoa/ql-xang-dau, HTPetro): https://stg-deploy-xang-dau.dmst.vn
-// Staging: https://stg-xang-dau.dmst.vn, namespace stg-xang-dau trên cụm k3s staging chung (DMST_03).
+// Staging: https://ht-xang.dmst.vn, namespace stg-xang-dau trên cụm k3s staging chung (DMST_03).
 //
 // Chạy trên PC quản trị (Windows, Bun, Docker Desktop, kubectl + kubeconfig cụm staging qua Tailscale, SSH alias DMST_03
 // có `sudo -n k3s`, cloudflared), KHÔNG chạy trong cụm. Dự án không dùng registry: ảnh dựng trên PC rồi nạp thẳng vào
@@ -65,7 +65,7 @@ const NS = E.NAMESPACE ?? "stg-xang-dau";
 const SSH_HOST = E.SSH_HOST ?? "DMST_03";     // máy chạy pod api/worker/web (containerd nhận ảnh)
 const NODE = E.NODE_NAME ?? "tt-dmst-03";
 const KEEP_TAGS = Number(E.KEEP_TAGS ?? 6);    // số thẻ giữ lại trên DMST_03 (ngoài thẻ đang chạy)
-const SITE = E.SITE ?? "https://stg-xang-dau.dmst.vn";
+const SITE = E.SITE ?? "https://ht-xang.dmst.vn";
 const HEALTH_PATH = "/api/v1/health/ready";  // trả {"status":"ok","database":"up"} khi api nối được CSDL
 const HEALTH_TEXT = '"database":"up"';
 const CLOUDFLARED = E.CLOUDFLARED ?? join(WORK, "bin", "cloudflared.exe");

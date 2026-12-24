@@ -333,16 +333,16 @@ export const PROJECTS: ProjectDef[] = [
     },
     envs: [
       {
-        id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://stg-xang-dau.dmst.vn",
+        id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://ht-xang.dmst.vn",
         notify: {
-          duAn: "HTPetro", moiTruong: "staging", trang: "https://stg-xang-dau.dmst.vn",
+          duAn: "HTPetro", moiTruong: "staging", trang: "https://ht-xang.dmst.vn",
           ok: "Staging HTPetro đã cập nhật bản mới, mời mọi người vào kiểm tra",
           fail: "Cập nhật staging HTPetro thất bại: vẫn chạy bản cũ, đội kỹ thuật đang xử lý",
         },
         deploy: {
           kind: "k8s-ctr", kubeconfig: E.XANG_DAU_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "stg-xang-dau",
           sshHost: E.XANG_DAU_SSH ?? "DMST_03", node: "tt-dmst-03",
-          site: "https://stg-xang-dau.dmst.vn", healthPath: "/api/v1/health/ready", healthText: '"database":"up"', keepTags: 6,
+          site: "https://ht-xang.dmst.vn", healthPath: "/api/v1/health/ready", healthText: '"database":"up"', keepTags: 6,
           images: [
             { key: "api", repo: "htpetro-api", dockerfile: "apps/api/Dockerfile", dirContext: true },
             { key: "web", repo: "htpetro-web", dockerfile: "infra/web.Dockerfile", dirContext: true, webBundle: true, webRoot: "/srv" },
