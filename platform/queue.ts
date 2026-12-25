@@ -66,7 +66,7 @@ export function enqueue(j: Job, work: (j: Job, log: Log) => Promise<void>, hooks
   const q = (queues.get(key) ?? Promise.resolve()).then(async () => {
     const log = (l: string) => appendLog(j.id, l);
     j.status = "running"; j.started = now(); saveJob(j);
-    try { await work(j, log); j.status = "ok"; log("✔ Xong."); }
+    try { await work(j, log); j.status = "ok"; log(PREVIEW ? "⚠ Chạy thử xong: CHƯA triển khai gì, staging vẫn chạy bản cũ. Muốn deploy thật hãy dùng trang CI/CD riêng của dự án." : "✔ Xong."); }
     catch (e: any) { j.status = "failed"; j.error = String(e?.message ?? e); log("✘ " + j.error); }
     j.ended = now();
     try { await hooks.after?.(j, log); } catch (e: any) { log(`⚠ ${e?.message ?? e}`); }

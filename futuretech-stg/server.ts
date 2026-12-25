@@ -89,7 +89,7 @@ const IMAGES = [
 ];
 const SERVICES = [
   { key: "api", label: "API", note: "NestJS · Deployment api, initContainer migrate chạy migration + seed · việc nền (JOBS_ENABLED) · PVC storage", restart: true, ref: "deploy/api", container: "api" },
-  { key: "web", label: "Web", note: "Caddy: giao diện + chuyển /api sang api · Deployment web", restart: true, ref: "deploy/web", container: "web" },
+  { key: "web", label: "Web", note: "nginx: giao diện + chuyển /api sang api · Deployment web", restart: true, ref: "deploy/web", container: "web" },
   { key: "postgres", label: "PostgreSQL 18", note: "StatefulSet postgres, PVC data-postgres-0", restart: false, ref: "sts/postgres", container: "postgres" },
   { key: "redis", label: "Redis", note: "Bộ đếm rate limit / nhập sai mật khẩu, không PVC", restart: true, ref: "deploy/redis", container: "redis" },
 ];
@@ -508,8 +508,8 @@ async function buildImages(sha: string, user: string, log: (l: string) => void) 
       }
       log(`Dựng xong sau ${Math.round((Date.now() - t0) / 1000)} giây.`);
       if (i.key === "web") {
-        // Git Bash đổi /api thành C:/Program Files/Git/api: chặn bundle hỏng (Caddy phục vụ giao diện từ /srv)
-        const leak = await run(["docker", "run", "--rm", "--entrypoint", "sh", ref, "-c", "grep -l 'Program Files' /srv/assets/*.js || true"], { quiet: true });
+        // Git Bash đổi /api thành C:/Program Files/Git/api: chặn bundle hỏng (ảnh nginx của kho để giao diện ở /usr/share/nginx/html)
+        const leak = await run(["docker", "run", "--rm", "--entrypoint", "sh", ref, "-c", "grep -l 'Program Files' /usr/share/nginx/html/assets/*.js || true"], { quiet: true });
         if (leak.out.trim()) throw new Error(`Bundle web chứa đường dẫn Windows (Program Files): ${leak.out.trim()}`);
       }
     }

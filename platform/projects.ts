@@ -416,7 +416,7 @@ export const PROJECTS: ProjectDef[] = [
           site: "https://stg-futuretech.dmst.vn", healthPath: "/api/health", healthText: '"database":"up"', keepTags: 6,
           images: [
             { key: "api", repo: "futuretech-api", dockerfile: "apps/api/Dockerfile", dirContext: true },
-            { key: "web", repo: "futuretech-web", dockerfile: "infra/web.Dockerfile", dirContext: true, webBundle: true, webRoot: "/srv" },
+            { key: "web", repo: "futuretech-web", dockerfile: "infra/web.Dockerfile", dirContext: true, webBundle: true },
           ],
           // initContainer migrate (cùng ảnh api) chạy prisma migrate deploy + prisma db seed trước khi api mới nhận truy cập
           rollout: [
@@ -425,7 +425,7 @@ export const PROJECTS: ProjectDef[] = [
           ],
           services: [
             { key: "api", label: "API", note: "NestJS · initContainer migrate chạy migration + seed · PVC storage", ref: "deploy/api", container: "api", restart: true, extraLog: "migrate" },
-            { key: "web", label: "Web", note: "Caddy: giao diện + chuyển /api sang api", ref: "deploy/web", container: "web", restart: true },
+            { key: "web", label: "Web", note: "nginx: giao diện + chuyển /api sang api", ref: "deploy/web", container: "web", restart: true },
             { key: "postgres", label: "PostgreSQL 18", note: "StatefulSet postgres, PVC data-postgres-0", ref: "sts/postgres", container: "postgres" },
             { key: "redis", label: "Redis", note: "Bộ đếm rate limit, không PVC", ref: "deploy/redis", container: "redis", restart: true },
           ],
