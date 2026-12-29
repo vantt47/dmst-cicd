@@ -83,13 +83,16 @@ const DEPLOY_PASSWORD = E.DEPLOY_PASSWORD ?? secrets.DEPLOY_PASSWORD;
 const SESSION_SECRET = secrets.SESSION_SECRET;
 
 // Ảnh dựng từ kho, tên ngắn như trong infra/k8s/staging/app.yaml
-const IMAGES = [
+// tuyChon: thẻ dựng từ commit cũ (trước d871507) không có ảnh này, vẫn được coi là đủ để Đổi bản.
+const IMAGES: { key: string; repo: string; dockerfile: string; tuyChon?: boolean }[] = [
   { key: "api", repo: E.IMG_API ?? "futuretech-api", dockerfile: "apps/api/Dockerfile" },
   { key: "web", repo: E.IMG_WEB ?? "futuretech-web", dockerfile: "infra/web.Dockerfile" },
+  { key: "website", repo: E.IMG_WEBSITE ?? "futuretech-website", dockerfile: "infra/website.Dockerfile", tuyChon: true },
 ];
 const SERVICES = [
   { key: "api", label: "API", note: "NestJS · Deployment api, initContainer migrate chạy migration + seed · việc nền (JOBS_ENABLED) · PVC storage", restart: true, ref: "deploy/api", container: "api" },
-  { key: "web", label: "Web", note: "nginx: giao diện + chuyển /api sang api · Deployment web", restart: true, ref: "deploy/web", container: "web" },
+  { key: "web", label: "Web", note: "nginx: ứng dụng quản lý ở /app, chuyển /api sang api, còn lại sang website · Deployment web", restart: true, ref: "deploy/web", container: "web" },
+  { key: "website", label: "Website", note: "Next.js: website công khai · Deployment website (k8s/website.yaml)", restart: true, ref: "deploy/website", container: "website" },
   { key: "postgres", label: "PostgreSQL 18", note: "StatefulSet postgres, PVC data-postgres-0", restart: false, ref: "sts/postgres", container: "postgres" },
   { key: "redis", label: "Redis", note: "Bộ đếm rate limit / nhập sai mật khẩu, không PVC", restart: true, ref: "deploy/redis", container: "redis" },
 ];
@@ -341,23 +344,32 @@ function cumStaging(force = false): Promise<Cum> {
 const ssh = (cmd: string, o: RunOpts = {}) => run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", SSH_HOST, cmd], o);
 const CTR = "sudo -n k3s ctr -n k8s.io images";
 let nodeCache: { at: number; p: Promise<Set<string>> } | null = null;
-// Thẻ có ĐỦ ảnh api + web trên máy (đệm 30 giây)
-function nodeTags(force = false): Promise<Set<string>> {
+// Tên mọi ảnh trên máy (đệm 30 giây)
+function nodeImages(force = false): Promise<Set<string>> {
   if (!force && nodeCache && Date.now() - nodeCache.at < 30_000) return nodeCache.p;
   const p = (async () => {
     const r = await ssh(`${CTR} ls -q`, { quiet: true });
     if (r.code !== 0) throw new Error(`Không đọc được ảnh trên ${SSH_HOST} (ssh/Tailscale?): ${r.out.trim().split("\n").slice(-2).join(" ")}`);
-    const names = new Set(r.out.split("\n").map((l) => l.trim()));
-    const tags = new Set<string>();
-    for (const n of names) {
-      const m = n.match(new RegExp(`^docker\\.io/library/${IMAGES[0].repo}:(stg-[0-9a-f]{7})$`));
-      if (m && IMAGES.every((i) => names.has(ctrRef(i.repo, m[1])))) tags.add(m[1]);
-    }
-    return tags;
+    return new Set(r.out.split("\n").map((l) => l.trim()));
   })();
   p.catch(() => { if (nodeCache?.p === p) nodeCache = null; });
   nodeCache = { at: Date.now(), p };
   return p;
+}
+// Thẻ có đủ ảnh bắt buộc (api + web) trên máy
+async function nodeTags(force = false): Promise<Set<string>> {
+  const names = await nodeImages(force);
+  const tags = new Set<string>();
+  for (const n of names) {
+    const m = n.match(new RegExp(`^docker\\.io/library/${IMAGES[0].repo}:(stg-[0-9a-f]{7})$`));
+    if (m && IMAGES.every((i) => i.tuyChon || names.has(ctrRef(i.repo, m[1])))) tags.add(m[1]);
+  }
+  return tags;
+}
+// Ảnh cần dựng cho một commit: bỏ ảnh tuỳ chọn mà commit không có Dockerfile
+async function imagesOf(sha: string) {
+  const co = await Promise.all(IMAGES.map((i) => (i.tuyChon ? hasPath(sha, i.dockerfile) : true)));
+  return IMAGES.filter((_, n) => co[n]);
 }
 
 // ---------------- Báo nhóm Nhắn tin DNSO ----------------
@@ -484,12 +496,14 @@ const quietBuild = (log: (l: string) => void) => (l: string) => { if (!/^#\d+ (s
 const CTX = join(WORK, "ctx");
 async function buildImages(sha: string, user: string, log: (l: string) => void) {
   const tag = tagFor(sha);
-  if ((await nodeTags(true)).has(tag)) { log(`${SSH_HOST} đã có ảnh ${tag} (api + web), bỏ qua dựng.`); return; }
+  const images = await imagesOf(sha);
+  const duAnh = async () => { const names = await nodeImages(true); return images.every((i) => names.has(ctrRef(i.repo, tag))); };
+  if (await duAnh()) { log(`${SSH_HOST} đã có ảnh ${tag} (${images.map((i) => i.key).join(" + ")}), bỏ qua dựng.`); return; }
   const label = ["--label", `org.opencontainers.image.revision=${sha}`, "--label", `vn.dmst.cicd.by=${user}`];
-  const refs = IMAGES.map((i) => imgRef(i.repo, tag));
+  const refs = images.map((i) => imgRef(i.repo, tag));
   const ctx = join(CTX, tag);
   try {
-    for (const i of IMAGES) {
+    for (const i of images) {
       const ref = imgRef(i.repo, tag);
       if ((await run(["docker", "image", "inspect", ref], { quiet: true })).code === 0) { log(`PC đã có ${ref}, bỏ qua dựng.`); continue; }
       if (!existsSync(join(ctx, i.dockerfile))) {
@@ -508,8 +522,9 @@ async function buildImages(sha: string, user: string, log: (l: string) => void) 
       }
       log(`Dựng xong sau ${Math.round((Date.now() - t0) / 1000)} giây.`);
       if (i.key === "web") {
-        // Git Bash đổi /api thành C:/Program Files/Git/api: chặn bundle hỏng (ảnh nginx của kho để giao diện ở /usr/share/nginx/html)
-        const leak = await run(["docker", "run", "--rm", "--entrypoint", "sh", ref, "-c", "grep -l 'Program Files' /usr/share/nginx/html/assets/*.js || true"], { quiet: true });
+        // Git Bash đổi /api thành C:/Program Files/Git/api: chặn bundle hỏng (ảnh nginx của kho để giao diện dưới /usr/share/nginx/html, từ d871507 là thư mục con app/)
+        const leak = await run(["docker", "run", "--rm", "--entrypoint", "sh", ref, "-c", "n=$(find /usr/share/nginx/html -name '*.js' | wc -l); [ $n -gt 0 ] || { echo 'không thấy tệp .js nào'; exit 3; }; grep -rl 'Program Files' /usr/share/nginx/html || true"], { quiet: true });
+        if (leak.code !== 0) throw new Error(`Không kiểm được bundle web (mã ${leak.code}): ${leak.out.trim().slice(-300)}`);
         if (leak.out.trim()) throw new Error(`Bundle web chứa đường dẫn Windows (Program Files): ${leak.out.trim()}`);
       }
     }
@@ -521,7 +536,7 @@ async function buildImages(sha: string, user: string, log: (l: string) => void) 
   const r = await run(["ssh", "-o", "BatchMode=yes", SSH_HOST, `gunzip | ${CTR} import -`], { stdin: save.stdout.pipeThrough(new CompressionStream("gzip")), onLine: log });
   if ((await save.exited) !== 0) throw new Error(`docker save lỗi: ${(await new Response(save.stderr).text()).trim().slice(-300)}`);
   if (r.code !== 0) throw new Error(`Nạp ảnh vào ${SSH_HOST} lỗi (mã ${r.code}): ${r.out.trim().split("\n").slice(-3).join(" | ")}`);
-  if (!(await nodeTags(true)).has(tag)) throw new Error(`Đã nạp nhưng ${SSH_HOST} chưa thấy đủ ảnh ${tag}`);
+  if (!(await duAnh())) throw new Error(`Đã nạp nhưng ${SSH_HOST} chưa thấy đủ ảnh ${tag}`);
   log(`Nạp xong sau ${Math.round((Date.now() - t0) / 1000)} giây.`);
   for (const ref of refs) await run(["docker", "image", "rm", ref], { quiet: true });
 }
@@ -534,7 +549,9 @@ async function donAnhCu(dangChay: string[], log: (l: string) => void) {
   const xoa = tags.filter((t) => !giu.has(t));
   if (!xoa.length) return;
   log(`Dọn ảnh cũ trên ${SSH_HOST}: ${xoa.join(", ")}`);
-  const r = await ssh(`${CTR} rm ${xoa.flatMap((t) => IMAGES.map((i) => ctrRef(i.repo, t))).join(" ")}`, { cleanup: true, quiet: true });
+  const names = await nodeImages();
+  const anh = xoa.flatMap((t) => IMAGES.map((i) => ctrRef(i.repo, t))).filter((n) => names.has(n));
+  const r = await ssh(`${CTR} rm ${anh.join(" ")}`, { cleanup: true, quiet: true });
   if (r.code !== 0) log(`⚠ Dọn ảnh cũ lỗi (bỏ qua): ${r.out.trim().split("\n").slice(-2).join(" ")}`);
   nodeCache = null;
 }
@@ -548,7 +565,7 @@ async function buildJob(j: Job, log: (l: string) => void) {
   if (j.bypass) log(`⚠ BỎ QUA CHẶN (khẩn cấp, ${j.user}): CI ${ck?.status === "ok" ? "đã đạt" : "chưa đạt/chưa chạy"}.`);
   else if (ck?.status !== "ok") throw new Error(`Commit ${sha.slice(0, 7)} chưa qua kiểm tra (CI)`);
   if (ck?.status === "ok") log(`Kiểm tra (CI) đạt lúc ${ck.ended} (lượt ${ck.id}).`);
-  for (const i of IMAGES) {
+  for (const i of IMAGES.filter((x) => !x.tuyChon)) {
     if (!(await hasPath(sha, i.dockerfile)))
       throw new Error(`Commit ${sha.slice(0, 7)} không có ${i.dockerfile}`);
   }
@@ -599,12 +616,23 @@ async function trienKhai(j: Job, b: Build, log: (l: string) => void) {
     throw new Error(`Rollout api ${b.tag} không lành sau 7 phút (migration hoặc api lỗi), đã rollout undo về ${truoc.tag}. Migration đã chạy (nếu có) KHÔNG được hoàn tác.`);
   }
 
+  // --- Website (trước web: nginx của web chuyển trang gốc sang đây). Thẻ cũ không có ảnh website thì giữ nguyên bản đang chạy. ---
+  if ((await nodeImages(true)).has(ctrRef(IMAGES[2].repo, b.tag))) {
+    const website = imgRef(IMAGES[2].repo, b.tag);
+    log(""); log(`══ Deployment website → ${website}`);
+    doi.push("deploy/website");
+    const si = await kc(["set", "image", "deploy/website", `website=${website}`], { onLine: log });
+    if (si.code !== 0) { doi.pop(); await undo(); throw new Error(`Không đổi được Deployment website (chưa áp dụng futuretech-stg/k8s/website.yaml?), đã quay lui api về ${truoc.tag}.`); }
+    ro = await kc(["rollout", "status", "deploy/website", "--timeout=180s"], { onLine: log });
+    if (ro.code !== 0) { await undo(); throw new Error(`Rollout website ${b.tag} không lành sau 3 phút, đã rollout undo về ${truoc.tag}.`); }
+  } else log("Thẻ này không có ảnh website (commit cũ), giữ nguyên Deployment website.");
+
   // --- Web ---
   log(""); log(`══ Deployment web → ${web}`);
   doi.push("deploy/web");
   await kcMust(["set", "image", "deploy/web", `web=${web}`]);
   ro = await kc(["rollout", "status", "deploy/web", "--timeout=180s"], { onLine: log });
-  if (ro.code !== 0) { await undo(); throw new Error(`Rollout web ${b.tag} không lành sau 3 phút, đã rollout undo api và web về ${truoc.tag}.`); }
+  if (ro.code !== 0) { await undo(); throw new Error(`Rollout web ${b.tag} không lành sau 3 phút, đã rollout undo các Deployment về ${truoc.tag}.`); }
 
   let h = { ok: false, code: 0, text: "" };
   for (let lan = 0; lan < 6 && !h.ok; lan++) {

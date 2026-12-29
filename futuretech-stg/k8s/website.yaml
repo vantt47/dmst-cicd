@@ -1,0 +1,79 @@
+# Website công khai của FutureTech (Next.js, infra/website.Dockerfile), có từ commit d871507 (29/12/2026).
+# nginx trong ảnh web chuyển mọi đường dẫn ngoài /app và /api sang đây. Áp dụng một lần (thay __TAG__ bằng thẻ ảnh);
+# các lần sau trang deploy chỉ đổi ảnh. Cần khoá SITE_INTERNAL_KEY trong Secret app-secrets (dùng chung với api).
+# RAM 192Mi: quota limits.memory của namespace là 3584Mi, vừa đủ cho api chạy 2 bản lúc rollout.
+apiVersion: v1
+kind: Service
+metadata:
+  name: website
+  namespace: stg-futuretech
+spec:
+  selector:
+    app: website
+  ports:
+    - name: http
+      port: 3001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: website
+  namespace: stg-futuretech
+spec:
+  replicas: 1
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: website
+  template:
+    metadata:
+      labels:
+        app: website
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: sangd-stg-01
+      enableServiceLinks: false
+      containers:
+        - name: website
+          image: futuretech-website:__TAG__
+          imagePullPolicy: Never
+          env:
+            - name: SITE_URL
+              value: https://stg-futuretech.dmst.vn
+            - name: API_URL
+              value: http://api:3000
+            - name: ALLOW_INDEXING
+              value: 'false'
+            - name: TZ
+              value: Asia/Ho_Chi_Minh
+            - name: SITE_INTERNAL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: SITE_INTERNAL_KEY
+          ports:
+            - name: http
+              containerPort: 3001
+          lifecycle:
+            preStop:
+              exec:
+                command: ['sleep', '5']
+          readinessProbe:
+            httpGet:
+              path: /robots.txt
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 192Mi
