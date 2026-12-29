@@ -400,6 +400,9 @@ export const PROJECTS: ProjectDef[] = [
           { name: "Lint (oxlint)", sh: "npm run lint -w apps/web", timeoutMin: 5 },
           { name: "Build (tsc -b + vite build)", sh: "npm run build -w apps/web", timeoutMin: 10 },
         ] },
+        { key: "website", label: "Website", steps: [
+          { name: "Build (next build)", sh: "[ -d apps/website ] || { echo 'Commit chưa có apps/website, bỏ qua.'; exit 0; }; NEXT_TELEMETRY_DISABLED=1 npm run build -w apps/website", timeoutMin: 10 },
+        ] },
       ],
     },
     envs: [

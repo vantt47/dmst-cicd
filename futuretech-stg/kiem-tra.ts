@@ -8,9 +8,9 @@
 // Kho chưa có workflow CI và chưa có kiểm thử tự động (jest/e2e), nên nhóm API chạy các script có sẵn (lint, format,
 // typecheck, build; prettier chỉ cảnh báo vì kho còn tệp chưa định dạng) rồi phần staging làm ở initContainer `migrate`: `prisma migrate deploy` + `prisma db seed` trên CSDL
 // trống, chạy lần hai phải không còn migration nào và seed không lỗi (seed phải chạy lại được).
-// Nhóm Web: oxlint + build (tsc -b + vite build).
+// Nhóm Web: oxlint + build (tsc -b + vite build). Nhóm Website: next build (gồm kiểm tra kiểu), không cần API đang chạy.
 //
-// Nhóm "Cài đặt" (npm ci cả monorepo) chạy trước, sau đó API và Web chạy song song. Thêm/bớt bước thì sửa GROUPS (và `ci`
+// Nhóm "Cài đặt" (npm ci cả monorepo) chạy trước, sau đó API, Web và Website chạy song song. Thêm/bớt bước thì sửa GROUPS (và `ci`
 // của dự án futuretech trong platform/projects.ts cho khớp).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -44,6 +44,9 @@ export const GROUPS: GroupDef[] = [
   { key: "web", label: "Web", steps: [
     { name: "Lint (oxlint)", sh: `npm run lint ${WEB}`, timeoutMin: 5 },
     { name: "Build (tsc -b + vite build)", sh: `npm run build ${WEB}`, timeoutMin: 10 },
+  ] },
+  { key: "website", label: "Website", steps: [
+    { name: "Build (next build)", sh: "[ -d apps/website ] || { echo 'Commit chưa có apps/website, bỏ qua.'; exit 0; }; NEXT_TELEMETRY_DISABLED=1 npm run build -w apps/website", timeoutMin: 10 },
   ] },
 ];
 
