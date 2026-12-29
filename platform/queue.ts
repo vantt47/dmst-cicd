@@ -153,7 +153,7 @@ export function enqueueCheck(c: CheckRun, work: (c: CheckRun, log: Log, changed:
     let t: Timer | null = null;
     const changed = () => { t ??= setTimeout(() => { t = null; saveCheck(c); }, 1000); };
     try { await work(c, log, changed); c.status = "ok"; log("✔ Kiểm tra đạt, có thể Build commit này."); }
-    catch (e: any) { c.status = "failed"; c.error = String(e?.message ?? e); log("✘ " + c.error); }
+    catch (e: any) { c.status = "failed"; c.error = String(e?.message ?? e); log((c.preview ? "[THỬ] " : "✘ ") + c.error); }
     if (t) clearTimeout(t);
     c.ended = now();
     saveCheck(c);

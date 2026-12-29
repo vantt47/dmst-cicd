@@ -157,7 +157,7 @@ function renderJobs() {
     if (j.kind === "check") { title = "Kiểm tra <code>" + esc(j.ref) + '</code> <span class="muted mono">@' + esc(j.sha.slice(0, 7)) + "</span>"; attr = 'data-check="' + esc(j.id) + '"'; }
     else if (j.kind === "build") { title = (j.deploy ? "Build & deploy " : "Build ") + "<code>" + esc(j.ref) + "</code>" + (j.sha ? ' <span class="muted mono">@' + esc(j.sha.slice(0, 7)) + "</span>" : ""); attr = 'data-job="' + esc(j.id) + '"'; }
     else { title = "Đổi bản <code>" + esc(j.ref) + "</code>" + (j.opts && j.opts.migrate ? "" : ' <span class="muted">(không migrate)</span>'); attr = 'data-job="' + esc(j.id) + '"'; }
-    return '<button class="job" ' + attr + '><span class="job-ic ' + j.status + '">' + IC[j.status] + "</span><span>"
+    return '<button class="job" ' + attr + '><span class="job-ic ' + (j.preview ? "queued" : j.status) + '">' + IC[j.preview ? "queued" : j.status] + "</span><span>"
       + '<div class="job-t">' + title + "</div>"
       + (j.subject ? '<div class="job-s">' + esc(j.subject) + "</div>" : "")
       + '<div class="job-s">' + esc(j.user) + (j.legacy ? " (trang cũ)" : "") + " · " + ago(j.created) + " · " + st + "</div>"
@@ -264,7 +264,8 @@ function renderCheck() {
     cls += " ok";
     const warn = c.groups.some((g) => g.status === "warn") ? " (có bước cảnh báo không chặn)" : "";
     msg = ICON.check + "<span>Đã qua kiểm tra " + sha + warn + " · " + ago(c.ended) + "</span>"; acts = logBtn;
-  } else { cls += " bad"; msg = ICON.x + "<span>" + esc(c.error || "Kiểm tra không qua") + " · " + sha + "</span>"; acts = logBtn + (canRun ? runBtn("Chạy lại") : ""); }
+  } else if (c.preview) { msg = ICON.clock + "<span>" + esc(c.error) + " · " + sha + "</span>"; acts = logBtn; }
+  else { cls += " bad"; msg = ICON.x + "<span>" + esc(c.error || "Kiểm tra không qua") + " · " + sha + "</span>"; acts = logBtn + (canRun ? runBtn("Chạy lại") : ""); }
   if (c && c.legacy) msg = msg.replace(/<\/span>$/, " · kết quả của trang cũ</span>");
   box.className = cls;
   box.innerHTML = '<div class="ci-head"><span class="ci-msg">' + msg + '</span><span class="ci-acts">' + acts + "</span></div>" + (c ? groupChips(c) : "");
@@ -306,7 +307,7 @@ function showCheck(id) {
       }
       $("#ck-steps").innerHTML = r.groups.map((g) => "<div><h4>" + '<span class="cg ' + g.status + '">' + CG_IC[g.status] + esc(g.label) + "</span></h4>"
         + g.steps.map((s) => '<div class="ci-step ' + s.status + '">' + CG_IC[s.status] + "<span>" + esc(s.name) + '</span><span class="t">' + (s.ms ? Math.round(s.ms / 1000) + "s" : "") + "</span></div>").join("") + "</div>").join("");
-      const [c, t] = STL[r.status];
+      const [c, t] = r.preview ? ["idle", "Giả lập"] : STL[r.status];
       $("#dlg-title").innerHTML = '<span class="pill ' + c + '">' + t + "</span><span>Kiểm tra " + esc(r.ref) + " @" + esc(r.sha.slice(0, 7)) + '</span><span class="muted light">· ' + esc(r.user) + (r.legacy ? " (trang cũ)" : "") + (r.started ? " · " + dur(r.started, r.ended) : "") + "</span>";
       if (atEnd) b.scrollTop = b.scrollHeight;
       if (r.status === "queued" || r.status === "running" || r.lines.length) ckTimer = setTimeout(tick, r.lines.length >= 5000 ? 50 : 2000);

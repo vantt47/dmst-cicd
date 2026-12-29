@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { chanTreo } from "./chan-treo";
 
 export const E = process.env;
 // PREVIEW=1 (mặc định): bản xem trước. Chỉ ĐỌC trạng thái thật (cụm, máy staging, GHCR, git, kết quả CI của trang cũ);
@@ -22,6 +23,7 @@ export type Log = (l: string) => void;
 export type RunOpts = { cwd?: string; env?: Record<string, string>; onLine?: Log; quiet?: boolean; stdin?: ReadableStream<Uint8Array> | null };
 export async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: number; out: string }> {
   const p = Bun.spawn(cmd, { cwd: o.cwd, env: { ...E, ...o.env }, stdin: o.stdin ?? "ignore", stdout: "pipe", stderr: "pipe" });
+  const quaHan = chanTreo(cmd, p);
   let out = "";
   const pump = async (s: ReadableStream<Uint8Array>) => {
     const dec = new TextDecoder();
@@ -39,7 +41,8 @@ export async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: numbe
     if (buf) { out += buf; o.onLine?.(buf); }
   };
   await Promise.all([pump(p.stdout), pump(p.stderr)]);
-  return { code: await p.exited, out };
+  const code = await p.exited, lyDo = quaHan();
+  return lyDo ? { code: code || 1, out: `${out}${lyDo}\n` } : { code, out };
 }
 export async function must(cmd: string[], o: RunOpts = {}) {
   const r = await run(cmd, o);

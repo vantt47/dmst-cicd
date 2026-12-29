@@ -108,10 +108,13 @@ function startCheck(p: ProjectRt, sha: string, ref: string, subject: string, use
   c.auto = auto;
   enqueueCheck(c, async (c, log, changed) => {
     if (PREVIEW) {
-      log(`[THỬ] Bản xem trước không chạy CI thật (trang cũ vẫn chạy CI cho commit này).`);
+      c.preview = true;
+      const cu = checkOf(p.def.id, c.sha);
+      log("[THỬ] Bản xem trước không chạy CI thật.");
       log(`[THỬ] Sẽ chạy ${p.def.ci.groups.length} nhóm trong container ${p.def.ci.name}-${c.id}: ${p.def.ci.groups.map((g) => g.label).join(", ")}`);
       await Bun.sleep(1500);
-      throw new Error("Bản xem trước: không chạy CI thật, xem kết quả của trang cũ");
+      throw new Error(cu?.legacy ? `Bản xem trước: không chạy CI thật. Trang cũ đã có lượt kiểm tra commit này (${cu.status === "ok" ? "đạt" : cu.status === "failed" ? "không qua" : "chưa xong"})`
+        : "Bản xem trước: không chạy CI thật. Trang cũ chưa có lượt kiểm tra nào cho commit này, mở trang cũ để chạy");
     }
     await p.repo.ensure(log);
     await runCheck(p.def.ci, c, { repo: p.repo.dir, log, changed });

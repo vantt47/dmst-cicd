@@ -38,6 +38,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { pageHtml } from "./ui";
 import { kubectlLogs } from "../platform/adapters/logs";
 import { diemBao } from "../platform/bao-nhom";
+import { chanTreo } from "../platform/chan-treo";
 import { newCheck, runCheck, type CheckRun } from "./kiem-tra";
 
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
@@ -112,6 +113,7 @@ type RunOpts = { cwd?: string; env?: Record<string, string>; onLine?: (l: string
 async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: number; out: string }> {
   guard(o.cleanup);
   const p = track(Bun.spawn(cmd, { cwd: o.cwd, env: { ...E, KUBECONFIG, ...o.env }, stdin: (o.stdin as any) ?? "ignore", stdout: "pipe", stderr: "pipe" }));
+  const quaHan = chanTreo(cmd, p);
   let out = "";
   const pump = async (s: ReadableStream<Uint8Array>) => {
     const dec = new TextDecoder();
@@ -129,7 +131,8 @@ async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: number; out:
     if (buf) { out += buf; o.onLine?.(buf); }
   };
   await Promise.all([pump(p.stdout), pump(p.stderr)]);
-  return { code: await p.exited, out };
+  const code = await p.exited, lyDo = quaHan();
+  return lyDo ? { code: code || 1, out: `${out}${lyDo}\n` } : { code, out };
 }
 async function must(cmd: string[], o: RunOpts = {}) {
   const r = await run(cmd, o);

@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { pageHtml } from "./ui";
 import { k8sQuery, logOpts, tailText } from "../platform/adapters/logs";
 import { diemBao } from "../platform/bao-nhom";
+import { chanTreo } from "../platform/chan-treo";
 import { newCheck, runCheck, type CheckRun } from "./checks";
 
 // Tệp tĩnh cùng thư mục, đọc 1 lần lúc chạy
@@ -110,6 +111,7 @@ const tagFor = (s: Service, sha: string) => `${PROD ? "prod" : "stg"}-${sha.slic
 type RunOpts = { cwd?: string; env?: Record<string, string>; onLine?: (l: string) => void; quiet?: boolean };
 async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: number; out: string }> {
   const p = Bun.spawn(cmd, { cwd: o.cwd, env: { ...E, ...o.env }, stdout: "pipe", stderr: "pipe" });
+  const quaHan = chanTreo(cmd, p);
   let out = "";
   const pump = async (s: ReadableStream<Uint8Array>) => {
     const dec = new TextDecoder();
@@ -127,7 +129,8 @@ async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: number; out:
     if (buf) { out += buf; o.onLine?.(buf); }
   };
   await Promise.all([pump(p.stdout), pump(p.stderr)]);
-  return { code: await p.exited, out };
+  const code = await p.exited, lyDo = quaHan();
+  return lyDo ? { code: code || 1, out: `${out}${lyDo}\n` } : { code, out };
 }
 async function must(cmd: string[], o: RunOpts = {}) {
   const r = await run(cmd, o);

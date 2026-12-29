@@ -28,6 +28,7 @@ import { join } from "node:path";
 import { pageHtml } from "./ui";
 import { capture, composeArgs, logOpts, MAX_BYTES } from "../platform/adapters/logs";
 import { diemBao } from "../platform/bao-nhom";
+import { chanTreo } from "../platform/chan-treo";
 
 const asset = (f: string) => readFileSync(join(import.meta.dir, f));
 const STATIC: Record<string, [Buffer, string]> = {
@@ -74,6 +75,7 @@ const SERVICES = [
 type RunOpts = { cwd?: string; env?: Record<string, string>; onLine?: (l: string) => void; quiet?: boolean; stdin?: ReadableStream<Uint8Array> | Blob | null };
 async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: number; out: string }> {
   const p = Bun.spawn(cmd, { cwd: o.cwd, env: { ...E, ...o.env }, stdin: (o.stdin as any) ?? "ignore", stdout: "pipe", stderr: "pipe" });
+  const quaHan = chanTreo(cmd, p);
   let out = "";
   const pump = async (s: ReadableStream<Uint8Array>) => {
     const dec = new TextDecoder();
@@ -91,7 +93,8 @@ async function run(cmd: string[], o: RunOpts = {}): Promise<{ code: number; out:
     if (buf) { out += buf; o.onLine?.(buf); }
   };
   await Promise.all([pump(p.stdout), pump(p.stderr)]);
-  return { code: await p.exited, out };
+  const code = await p.exited, lyDo = quaHan();
+  return lyDo ? { code: code || 1, out: `${out}${lyDo}\n` } : { code, out };
 }
 async function must(cmd: string[], o: RunOpts = {}) {
   const r = await run(cmd, o);

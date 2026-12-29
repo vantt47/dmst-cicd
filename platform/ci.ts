@@ -28,6 +28,7 @@ export type CheckRun = {
   created: string; started?: string; ended?: string; error?: string;
   groups: { key: string; label: string; status: StepStatus; steps: { name: string; status: StepStatus; ms?: number }[] }[];
   auto?: boolean; superseded?: boolean; // auto: tự chạy khi có push; superseded: nhánh có commit mới trước khi tới lượt
+  preview?: boolean;                    // lượt giả lập của bản xem trước: không chạy CI, không phải lỗi mã
   legacy?: boolean;                     // kết quả đọc từ trang cũ (bản xem trước)
 };
 
