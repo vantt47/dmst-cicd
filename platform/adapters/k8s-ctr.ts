@@ -25,9 +25,10 @@ export type K8sCtrCfg = {
   sshHost: string;          // máy nhận ảnh (alias SSH trên PC), vd. DMST_03
   node: string;             // tên node k8s tương ứng (chỉ để hiển thị)
   site: string; healthPath: string; healthText?: string; // trang staging, đường kiểm tra, chuỗi phải có trong thân
-  // webBundle: chặn bundle chứa "Program Files" (tìm trong <webRoot>/assets, mặc định thư mục của nginx).
+  // webBundle: chặn bundle chứa "Program Files" (tìm mọi tệp dưới webRoot, mặc định thư mục của nginx).
   // dirContext: dựng từ mã commit giải nén ra thư mục (không qua tar stdin) để <Dockerfile>.dockerignore chắc chắn có hiệu lực.
-  images: { key: string; repo: string; dockerfile: string; webBundle?: boolean; webRoot?: string; dirContext?: boolean }[];
+  // tuyChon: commit cũ không có Dockerfile này (FutureTech website, từ d871507) vẫn dựng/Đổi bản được; Deployment dùng ảnh đó giữ nguyên.
+  images: { key: string; repo: string; dockerfile: string; webBundle?: boolean; webRoot?: string; dirContext?: boolean; tuyChon?: boolean }[];
   // Thứ tự đổi ảnh khi triển khai: Deployment + container → khoá ảnh (images.key)
   rollout: { deploy: string; containers: Record<string, string>; timeoutSec: number }[];
   services: { key: string; label: string; note: string; ref: string; container: string; restart?: boolean; extraLog?: string }[];
@@ -86,24 +87,33 @@ export class K8sCtrAdapter implements EnvAdapter {
     act(log, what, () => this.kcMust(args, o), [["kubectl", "-n", this.cfg.ns, ...args]]);
   private sshCmd = (cmd: string) => ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", this.cfg.sshHost, cmd];
 
-  // Thẻ có ĐỦ ảnh trên máy (đệm 30 giây)
-  private nodeTags(force = false): Promise<Set<string>> {
+  // Tên mọi ảnh trên máy (đệm 30 giây)
+  private nodeImages(force = false): Promise<Set<string>> {
     if (!force && this.nodeCache && Date.now() - this.nodeCache.at < 30_000) return this.nodeCache.p;
     const p = (async () => {
       const r = await run(this.sshCmd(`${CTR} ls -q`), { quiet: true });
       if (r.code !== 0) throw new Error(`Không đọc được ảnh trên ${this.cfg.sshHost} (ssh/Tailscale?): ${r.out.trim().split("\n").slice(-2).join(" ")}`);
-      const names = new Set(r.out.split("\n").map((l) => l.trim()));
-      const first = this.cfg.images[0].repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const tags = new Set<string>();
-      for (const n of names) {
-        const m = n.match(new RegExp(`^docker\\.io/library/${first}:(stg-[0-9a-f]{7})$`));
-        if (m && this.cfg.images.every((i) => names.has(ctrRef(i.repo, m[1])))) tags.add(m[1]);
-      }
-      return tags;
+      return new Set(r.out.split("\n").map((l) => l.trim()));
     })();
     p.catch(() => { if (this.nodeCache?.p === p) this.nodeCache = null; });
     this.nodeCache = { at: Date.now(), p };
     return p;
+  }
+  // Thẻ có đủ ảnh bắt buộc trên máy
+  private async nodeTags(force = false): Promise<Set<string>> {
+    const names = await this.nodeImages(force);
+    const first = this.cfg.images[0].repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const tags = new Set<string>();
+    for (const n of names) {
+      const m = n.match(new RegExp(`^docker\\.io/library/${first}:(stg-[0-9a-f]{7})$`));
+      if (m && this.cfg.images.every((i) => i.tuyChon || names.has(ctrRef(i.repo, m[1])))) tags.add(m[1]);
+    }
+    return tags;
+  }
+  // Ảnh cần dựng cho một commit: bỏ ảnh tuỳ chọn mà commit không có Dockerfile
+  private async imagesOf(sha: string) {
+    const co = await Promise.all(this.cfg.images.map((i) => (i.tuyChon ? this.hasPath(sha, i.dockerfile) : true)));
+    return this.cfg.images.filter((_, n) => co[n]);
   }
 
   // ---------------- Thẻ đã dựng ----------------
@@ -208,7 +218,7 @@ export class K8sCtrAdapter implements EnvAdapter {
     const [m, tags] = await Promise.all([this.cum(), this.nodeTags()]);
     const list = await Promise.all([...tags].map(async (t) => {
       const b = await this.buildOf(t);
-      return { tag: t, sha: b?.sha ?? null, subject: b?.subject ?? null, created: b?.luc || null, by: b?.by ?? null, dangChay: Object.values(m.tags).every((x) => x === t) };
+      return { tag: t, sha: b?.sha ?? null, subject: b?.subject ?? null, created: b?.luc || null, by: b?.by ?? null, dangChay: this.cfg.images.every((i) => i.tuyChon || m.tags[i.key] === t) };
     }));
     return list.sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
   }
@@ -229,10 +239,12 @@ export class K8sCtrAdapter implements EnvAdapter {
   // ---------------- Build ----------------
   private async buildImages(sha: string, user: string, log: Log) {
     const tag = this.tagFor(sha);
-    if ((await this.nodeTags(true)).has(tag)) { log(`${this.cfg.sshHost} đã có đủ ảnh ${tag}, bỏ qua dựng.`); return; }
+    const images = await this.imagesOf(sha);
+    const duAnh = async () => { const names = await this.nodeImages(true); return images.every((i) => names.has(ctrRef(i.repo, tag))); };
+    if (await duAnh()) { log(`${this.cfg.sshHost} đã có đủ ảnh ${tag} (${images.map((i) => i.key).join(" + ")}), bỏ qua dựng.`); return; }
     const label = ["--label", `org.opencontainers.image.revision=${sha}`, "--label", `vn.dmst.cicd.by=${user}`];
-    const refs = this.cfg.images.map((i) => this.img(i.key, tag));
-    for (const i of this.cfg.images) {
+    const refs = images.map((i) => this.img(i.key, tag));
+    for (const i of images) {
       const ref = this.img(i.key, tag);
       if ((await run(["docker", "image", "inspect", ref], { quiet: true })).code === 0) { log(`PC đã có ${ref}, bỏ qua dựng.`); continue; }
       log(""); log(`══ Dựng ${ref} (${i.dockerfile})`);
@@ -247,7 +259,7 @@ export class K8sCtrAdapter implements EnvAdapter {
           if (i.dirContext) {
             rmSync(ctx, { recursive: true, force: true });
             mkdirSync(ctx, { recursive: true });
-            await pipe(archive, ["tar", "-x", "-f", "-", "-C", ctx], log);
+            await pipe(archive, ["tar", "-x", "-f", "-", "-C", ctx.replace(/\\/g, "/")], log); // GNU tar hiểu \f, \t trong đường dẫn là ký tự đặc biệt
           }
           for (let lan = 1; ; lan++) {
             try { if (i.dirContext) await must(cmd, { onLine: quietBuild(log) }); else await pipe(archive, cmd, quietBuild(log)); break; }
@@ -256,7 +268,8 @@ export class K8sCtrAdapter implements EnvAdapter {
         } finally { if (i.dirContext) rmSync(ctx, { recursive: true, force: true }); }
         log(`Dựng xong sau ${Math.round((Date.now() - t0) / 1000)} giây.`);
         if (i.webBundle) { // Git Bash đổi /api thành C:/Program Files/Git/api: chặn bundle hỏng
-          const leak = await run(["docker", "run", "--rm", "--entrypoint", "sh", ref, "-c", `grep -l 'Program Files' ${i.webRoot ?? "/usr/share/nginx/html"}/assets/*.js || true`], { quiet: true });
+          const leak = await run(["docker", "run", "--rm", "--entrypoint", "sh", ref, "-c", `d=${i.webRoot ?? "/usr/share/nginx/html"}; n=$(find $d -name '*.js' | wc -l); [ $n -gt 0 ] || { echo 'không thấy tệp .js nào'; exit 3; }; grep -rl 'Program Files' $d || true`], { quiet: true });
+          if (leak.code !== 0) throw new Error(`Không kiểm được bundle web (mã ${leak.code}): ${leak.out.trim().slice(-300)}`);
           if (leak.out.trim()) throw new Error(`Bundle web chứa đường dẫn Windows (Program Files): ${leak.out.trim()}`);
         }
       }, i.dirContext ? [archive, ["tar", "-x", "-C", ctx], cmd] : [archive, cmd]);
@@ -269,7 +282,7 @@ export class K8sCtrAdapter implements EnvAdapter {
       const r = await run(ssh, { stdin: save.stdout.pipeThrough(new CompressionStream("gzip")), onLine: log });
       if ((await save.exited) !== 0) throw new Error(`docker save lỗi: ${(await new Response(save.stderr).text()).trim().slice(-300)}`);
       if (r.code !== 0) throw new Error(`Nạp ảnh vào ${this.cfg.sshHost} lỗi (mã ${r.code}): ${r.out.trim().split("\n").slice(-3).join(" | ")}`);
-      if (!(await this.nodeTags(true)).has(tag)) throw new Error(`Đã nạp nhưng ${this.cfg.sshHost} chưa thấy đủ ảnh ${tag}`);
+      if (!(await duAnh())) throw new Error(`Đã nạp nhưng ${this.cfg.sshHost} chưa thấy đủ ảnh ${tag}`);
       log(`Nạp xong sau ${Math.round((Date.now() - t0) / 1000)} giây.`);
       for (const ref of refs) await run(["docker", "image", "rm", ref], { quiet: true });
     }, [["docker", "save", ...refs], ["gzip"], ssh]);
@@ -282,7 +295,8 @@ export class K8sCtrAdapter implements EnvAdapter {
     const giu = new Set([...tags.sort((a, b) => luc(b).localeCompare(luc(a))).slice(0, this.cfg.keepTags), ...dangChay]);
     const xoa = tags.filter((t) => !giu.has(t));
     if (!xoa.length) return;
-    const cmd = this.sshCmd(`${CTR} rm ${xoa.flatMap((t) => this.cfg.images.map((i) => ctrRef(i.repo, t))).join(" ")}`);
+    const names = await this.nodeImages();
+    const cmd = this.sshCmd(`${CTR} rm ${xoa.flatMap((t) => this.cfg.images.map((i) => ctrRef(i.repo, t))).filter((n) => names.has(n)).join(" ")}`);
     await act(log, `Dọn ảnh cũ trên ${this.cfg.sshHost}: ${xoa.join(", ")}`, async () => {
       log(`Dọn ảnh cũ trên ${this.cfg.sshHost}: ${xoa.join(", ")}`);
       const r = await run(cmd, { quiet: true });
@@ -300,11 +314,11 @@ export class K8sCtrAdapter implements EnvAdapter {
     if (j.bypass) log(`⚠ BỎ QUA CHẶN (khẩn cấp, ${j.user}, lý do: ${j.reason ?? "?"}): CI ${ck?.status === "ok" ? "đã đạt" : "chưa đạt/chưa chạy"}.`);
     else if (this.cfg.requireCi && ck?.status !== "ok") throw new Error(`Commit ${sha.slice(0, 7)} chưa qua kiểm tra (CI)`);
     if (ck?.status === "ok") log(`Kiểm tra (CI) đạt lúc ${ck.ended} (lượt ${ck.id}).`);
-    for (const i of this.cfg.images) if (!(await this.hasPath(sha, i.dockerfile))) throw new Error(`Commit ${sha.slice(0, 7)} không có ${i.dockerfile}`);
+    for (const i of this.cfg.images) if (!i.tuyChon && !(await this.hasPath(sha, i.dockerfile))) throw new Error(`Commit ${sha.slice(0, 7)} không có ${i.dockerfile}`);
     const tag = this.tagFor(sha);
     log(`Commit ${sha.slice(0, 7)}: ${j.subject}`);
     await this.buildImages(sha, j.user, log);
-    j.tags = Object.fromEntries(this.cfg.images.map((i) => [i.key, tag]));
+    j.tags = Object.fromEntries((await this.imagesOf(sha)).map((i) => [i.key, tag]));
     const b: Build = { tag, sha, subject: j.subject ?? "", luc: new Date().toISOString(), by: j.user };
     if (!PREVIEW) this.saveBuild(b);
     if (!j.deploy) { log(`Chỉ build, không triển khai. Ảnh ${tag} đã nằm trên ${this.cfg.sshHost}, dùng "Đổi bản" để chạy.`); return; }
@@ -334,7 +348,10 @@ export class K8sCtrAdapter implements EnvAdapter {
       for (const d of done) await act(log, `rollout undo deploy/${d}`, () => this.kc(["rollout", "undo", `deploy/${d}`], { onLine: log }));
       if (truoc.sha) await act(log, "trả annotation sha", () => this.kc(["annotate", "--overwrite", `deploy/${this.SHA_ON}`, `${A}/sha=${truoc.sha}`]));
     };
+    const names = await this.nodeImages(true);
     for (const ro of this.cfg.rollout) {
+      const thieu = this.cfg.images.find((i) => i.tuyChon && Object.values(ro.containers).includes(i.key) && !names.has(ctrRef(i.repo, b.tag)));
+      if (thieu && !(PREVIEW && (await this.hasPath(b.sha, thieu.dockerfile)))) { log(""); log(`Thẻ ${b.tag} không có ảnh ${thieu.key} (commit cũ), giữ nguyên Deployment ${ro.deploy}.`); continue; }
       log(""); log(`══ Deployment ${ro.deploy} → ${b.tag} (${Object.keys(ro.containers).join(", ")})`);
       await this.kw(log, `set image deploy/${ro.deploy}`, ["set", "image", `deploy/${ro.deploy}`, ...Object.entries(ro.containers).map(([c, k]) => `${c}=${this.img(k, b.tag)}`)]);
       done.push(ro.deploy);

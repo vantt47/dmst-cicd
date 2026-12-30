@@ -29,9 +29,9 @@ của OAuth client Google dùng cho trang.
 | 1a. Lõi: SQLite, đăng nhập Google, phiên, token API, phân quyền dự án × môi trường, nhật ký kiểm toán, trang quản trị (người dùng, quyền, nhật ký, token) | Xong (27/11), bản xem trước |
 | 1b. CI chung (`platform/ci.ts`), hàng đợi theo môi trường (`platform/queue.ts`), báo nhóm DNSO (`platform/notify.ts`) | Xong (27/11), bản xem trước |
 | 1c. Adapter `gitops-kustomize` + **Sàn TMĐT staging** (`/p/san-tmdt/staging/`) | Xong (27/11), bản xem trước |
-| 1d. Chạy thật song song stg-deploy (`PREVIEW=0`, `start.ps1`, tunnel `cicd.dmst.vn`) | Chưa: tunnel xong, chờ OAuth origin |
+| 1d. Chạy thật song song stg-deploy (`PREVIEW=0`, `start.ps1`, tunnel `cicd.dmst.vn`) | Xong (30/12): chuyển thẳng sang chạy thật, không chạy song song |
 | 2. Adapter `ssh-compose` (DNSO DMST_05, `/p/dnso/staging/`), `k8s-image` (thi-vien-chuc, `/p/thi-vien-chuc/staging/`) | Xong (28/11), bản xem trước; kết quả quét `D:\DMST` ở [quet-du-an-cicd.md](quet-du-an-cicd.md) |
-| 3. Tắt trang cũ, chuyển hướng tên miền cũ | Chưa |
+| 3. Tắt trang cũ | Xong (30/12): 6 trang staging đã tắt theo yêu cầu; `dnso-hf` và bản production giữ riêng |
 
 **Bản xem trước** (`PREVIEW=1`, mặc định): đọc trạng thái thật (cụm, git, GHCR, kết quả CI của trang cũ); chạy kiểm tra,
 build, push, commit đổi thẻ, Flux, restart, báo nhóm chỉ ghi lệnh ra log (`[THỬ] ...`). Không tự chạy CI khi push, không mở

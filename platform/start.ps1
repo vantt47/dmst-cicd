@@ -11,14 +11,15 @@
 # Gỡ:  Unregister-ScheduledTask dmst-cicd -Confirm:$false
 # Log: WORK\server.out.log, server.err.log (lần chạy hiện tại), server.log (các lần trước).
 #
-# Tunnel: luật cicd.dmst.vn -> http://127.0.0.1:8090 nằm trong tunnel stg-deploy-pc (cloudflared do task stg-deploy chạy),
-# nên tệp này không chạy cloudflared.
+# Tunnel: luật cicd.dmst.vn -> http://127.0.0.1:8090 nằm trong tunnel stg-deploy-pc (cùng tunnel với prod-deploy-sangiaodich).
+# Bản chạy thật tự giữ cloudflared (WORK\bin\cloudflared.exe, TUNNEL_TOKEN trong WORK\secrets.json); bản xem trước thì không.
 param([switch]$Install, [switch]$Live)
 $ErrorActionPreference = "Stop"
 $Name = "dmst-cicd"
 $Work = if ($Live) { "D:\DMST\cicd-work" } else { "D:\DMST\cicd-preview-work" }
 $env:PREVIEW = if ($Live) { "0" } else { "1" }
 $env:WORK_DIR = $Work
+$env:CLOUDFLARED = Join-Path $Work "bin\cloudflared.exe"
 # 8090 trang, 8088 kubectl proxy Sàn staging, 8089 kubectl proxy Thi viên chức staging (platform/projects.ts)
 $Ports = 8090, 8088, 8089
 $Tool = Join-Path $Work "cicd"
@@ -42,9 +43,10 @@ function Update-Tool {
   Log "mã trang: $(git -C $Tool log -1 --format='%h %s' -- platform)"
 }
 
-# Dừng tiến trình còn sót của lần chạy trước (bun server, kubectl proxy) theo cổng
+# Dừng tiến trình còn sót của lần chạy trước (bun server, kubectl proxy theo cổng; cloudflared trong WORK)
 function Stop-Leftovers {
   Get-NetTCPConnection -LocalPort $Ports -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+  Get-Process cloudflared -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Work\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 
 if ($Install) {

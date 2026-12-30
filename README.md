@@ -2,6 +2,23 @@
 
 Công cụ CI/CD của các dự án DMST, tách khỏi repo ứng dụng.
 
+## Build, deploy ở đâu
+
+Từ 30/12/2026 mọi việc kiểm tra, build, deploy staging làm ở **https://cicd.dmst.vn** (thư mục [platform](platform), Scheduled
+Task `dmst-cicd`, chạy thật, `D:\DMST\cicd-work`): Sàn TMĐT, DNSO (DMST_05), Thi viên chức, Thủy sản, HTPetro, FutureTech.
+Đăng nhập bằng tài khoản Google đã được mời. Push vào nhánh được theo dõi thì tự kiểm tra; dự án bật `autoDeploy` thì đạt là
+tự deploy.
+
+Các trang riêng `stg-deploy` (bản staging), `dnso-stg`, `tvc-stg`, `thuy-san-stg`, `xang-dau-stg`, `futuretech-stg` **đã tắt**
+(Scheduled Task bị Disable). Không bật lại khi nền tảng đang chạy: hai nơi cùng tự deploy một môi trường sẽ giẫm lên nhau. Mã
+còn giữ để quay lui; các mục về từng trang bên dưới chỉ để tra cứu. Còn chạy riêng: `dnso-hf` (staging Senow, nền tảng không
+quản lý). Bản production của `stg-deploy` không thuộc nền tảng.
+
+```powershell
+# cài/chạy lại nền tảng (bản thật)
+powershell -ExecutionPolicy Bypass -File D:\DMST\cicd-work\cicd\platform\start.ps1 -Install -Live
+```
+
 ## Báo nhóm Doanh nghiệp số
 
 Mỗi lượt triển khai xong gửi một tin kết quả vào nhóm Nhắn tin của Doanh nghiệp số DMST (https://dmst.dnso.vn).

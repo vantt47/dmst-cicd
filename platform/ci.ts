@@ -64,7 +64,7 @@ export async function runCheck(spec: CiSpec, c: CheckRun, d: { repo: string; log
     const tx = Bun.spawn(["docker", "exec", "-i", name, "tar", "-x", "-C", "/w"], { stdin: ga.stdout, stdout: "pipe", stderr: "pipe" });
     const [gaCode, txCode] = await Promise.all([ga.exited, tx.exited]);
     if (gaCode || txCode) throw new Error(`Nạp mã vào container lỗi: ${(await new Response(ga.stderr).text()) + (await new Response(tx.stderr).text())}`.trim());
-    await must(["docker", "exec", "-w", "/w", name, "sh", "-c", "git init -q && git add -A && git commit -q -m src"], "git init trong container", true);
+    await must(["docker", "exec", "-w", "/w", name, "sh", "-c", "git init -q && git add -A && git -c user.name=ci -c user.email=ci@dmst-cicd.local commit -q -m src"], "git init trong container", true);
 
     let installLock: Promise<unknown> = Promise.resolve();
     const runGroup = async (g: GroupDef, gs: CheckRun["groups"][number]) => {

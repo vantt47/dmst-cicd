@@ -420,15 +420,19 @@ export const PROJECTS: ProjectDef[] = [
           images: [
             { key: "api", repo: "futuretech-api", dockerfile: "apps/api/Dockerfile", dirContext: true },
             { key: "web", repo: "futuretech-web", dockerfile: "infra/web.Dockerfile", dirContext: true, webBundle: true },
+            { key: "website", repo: "futuretech-website", dockerfile: "infra/website.Dockerfile", dirContext: true, tuyChon: true },
           ],
           // initContainer migrate (cùng ảnh api) chạy prisma migrate deploy + prisma db seed trước khi api mới nhận truy cập
           rollout: [
             { deploy: "api", containers: { migrate: "api", api: "api" }, timeoutSec: 420 },
+            // trước web: nginx của web chuyển trang gốc sang website (manifest: futuretech-stg/k8s/website.yaml)
+            { deploy: "website", containers: { website: "website" }, timeoutSec: 180 },
             { deploy: "web", containers: { web: "web" }, timeoutSec: 180 },
           ],
           services: [
             { key: "api", label: "API", note: "NestJS · initContainer migrate chạy migration + seed · PVC storage", ref: "deploy/api", container: "api", restart: true, extraLog: "migrate" },
-            { key: "web", label: "Web", note: "nginx: giao diện + chuyển /api sang api", ref: "deploy/web", container: "web", restart: true },
+            { key: "web", label: "Web", note: "nginx: ứng dụng quản lý ở /app, chuyển /api sang api, còn lại sang website", ref: "deploy/web", container: "web", restart: true },
+            { key: "website", label: "Website", note: "Next.js: website công khai", ref: "deploy/website", container: "website", restart: true },
             { key: "postgres", label: "PostgreSQL 18", note: "StatefulSet postgres, PVC data-postgres-0", ref: "sts/postgres", container: "postgres" },
             { key: "redis", label: "Redis", note: "Bộ đếm rate limit, không PVC", ref: "deploy/redis", container: "redis", restart: true },
           ],
