@@ -10,7 +10,8 @@ export const GOOGLE_CLIENT_ID = E.GOOGLE_CLIENT_ID ?? "764794139184-sn5rdvuqkqev
 // Super admin (owner) DUY NHẤT, ghim trong mã (quyết định 27/11/2026): không đổi qua biến môi trường, giao diện/API không
 // cấp được vai trò owner cho ai khác, không khoá/xoá/hạ quyền được tài khoản này. Người khác do owner/admin mời.
 export const OWNER_EMAIL = "vantt47@gmail.com";
-export const SESSION_HOURS = 12;
+// Mặc định luôn lưu phiên đăng nhập: 30 ngày kể từ lần mở trang gần nhất (renewSession gia hạn mỗi lần mở trang).
+export const SESSION_HOURS = 30 * 24;
 export const COOKIE = "dmstcicd";
 
 export type SysRole = "owner" | "admin" | "member";
@@ -76,9 +77,10 @@ export const canProject = (u: User, project: string, envs: string[], perm: Perm)
 
 // ---------------- Phiên ----------------
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const sessionExpiry = () => new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString();
 export function createSession(u: User, ip: string, ua: string, via: string) {
   const id = randomBytes(32).toString("base64url");
-  const exp = new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString();
+  const exp = sessionExpiry();
   db.query("INSERT INTO sessions (hash, user_id, created, expires, last_seen, ip, ua, via) VALUES (?,?,?,?,?,?,?,?)").run(sha(id), u.id, now(), exp, now(), ip, ua.slice(0, 200), via);
   db.query("UPDATE users SET last_login = ? WHERE id = ?").run(now(), u.id);
   db.query("DELETE FROM sessions WHERE expires < ?").run(now());
@@ -103,6 +105,12 @@ export function sessionUser(req: Request): { user: User; via: "session" | "token
   if (!u || !u.active) return null; // khoá tài khoản có hiệu lực ngay
   db.query("UPDATE sessions SET last_seen = ? WHERE hash = ?").run(now(), sha(c));
   return { user: u, via: "session" };
+}
+// Gia hạn phiên còn hiệu lực (gọi sau sessionUser); trả về mã phiên để đặt lại cookie với hạn mới.
+export function renewSession(req: Request) {
+  const c = cookieOf(req);
+  if (c) db.query("UPDATE sessions SET expires = ? WHERE hash = ?").run(sessionExpiry(), sha(c));
+  return c;
 }
 export const endSession = (req: Request) => { const c = cookieOf(req); if (c) db.query("DELETE FROM sessions WHERE hash = ?").run(sha(c)); };
 export const currentSessionHash = (req: Request) => { const c = cookieOf(req); return c ? sha(c) : null; };

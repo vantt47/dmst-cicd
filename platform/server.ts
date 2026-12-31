@@ -16,7 +16,7 @@ import { db, audit, kvGet, kvSet } from "./db";
 import {
   COOKIE, GOOGLE_CLIENT_ID, OWNER_EMAIL, PERMS, PERM_LABEL, ROLES, ROLE_LABEL, SESSION_HOURS,
   can, canManageUser, createToken, displayName, endSession, failed, googleProfile, isOwner, isSysAdmin, loginWith,
-  memberships, roleOf, sessionUser, succeeded, tooMany, userByEmail, userById, type Perm, type Role, type SysRole, type User,
+  memberships, renewSession, roleOf, sessionUser, succeeded, tooMany, userByEmail, userById, type Perm, type Role, type SysRole, type User,
 } from "./auth";
 import { RT, type EnvDef, type ProjectRt } from "./projects";
 import type { EnvAdapter } from "./adapters/types";
@@ -446,16 +446,22 @@ const server = Bun.serve({
     const isPage = req.method === "GET" && !p.includes("/api/");
     if (isPage) {
       if (!u) return html(loginHtml({ clientId: GOOGLE_CLIENT_ID, preview: PREVIEW }), 200, true);
+      const sid = auth!.via === "session" ? renewSession(req) : null;
+      const pageHtml = (b: string, status = 200) => {
+        const r = html(b, status);
+        if (sid) r.headers.set("Set-Cookie", cookie(sid, SESSION_HOURS * 3600));
+        return r;
+      };
       const page = { user: displayName(u), picture: u.picture, sysAdmin: isSysAdmin(u), canManage: managedEnvs(u).length > 0, preview: PREVIEW };
-      if (p === "/") return html(homeHtml(page));
-      if (p === "/admin" || p === "/admin/") return html(adminHtml(page)); // ai cũng có tab Token; tab quản lý theo quyền
+      if (p === "/") return pageHtml(homeHtml(page));
+      if (p === "/admin" || p === "/admin/") return pageHtml(adminHtml(page)); // ai cũng có tab Token; tab quản lý theo quyền
       const m = p.match(/^\/p\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/);
       if (m) {
         const env = envOf(m[1], m[2]);
         if (!env) return new Response("Không tìm thấy", { status: 404 });
-        if (!can(u, m[1], m[2], "view")) return html(homeHtml({ ...page, error: `Bạn chưa có quyền xem ${env.def.label} của ${env.p.def.name}.` }), 403);
+        if (!can(u, m[1], m[2], "view")) return pageHtml(homeHtml({ ...page, error: `Bạn chưa có quyền xem ${env.def.label} của ${env.p.def.name}.` }), 403);
         if (!p.endsWith("/")) return redirect(p + "/");
-        return html(envHtml({ ...page, kind: env.adapter.kind, project: env.p.def.name, projectId: env.pid, env: env.eid, envLabel: env.def.label, branch: env.def.branch, logo: env.p.def.logo, services: env.adapter.services }));
+        return pageHtml(envHtml({ ...page, kind: env.adapter.kind, project: env.p.def.name, projectId: env.pid, env: env.eid, envLabel: env.def.label, branch: env.def.branch, logo: env.p.def.logo, services: env.adapter.services }));
       }
       return new Response("Không tìm thấy", { status: 404 });
     }
