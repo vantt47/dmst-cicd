@@ -104,6 +104,7 @@ async function loadUsers() {
 // ---------- Nhật ký ----------
 const ACT = {
   login: "Đăng nhập", "login.denied": "Đăng nhập bị từ chối", logout: "Đăng xuất", check: "Chạy kiểm tra", build: "Build", "build.bypass": "Build BỎ QUA CHẶN",
+  "db.dump": "Dump CSDL", "db.dump.done": "Dump CSDL xong", "db.download": "Tải tệp dump CSDL",
   "build.done": "Build xong", deploy: "Đổi bản", "deploy.done": "Đổi bản xong", restart: "Khởi động lại", denied: "Bị chặn (thiếu quyền)",
   "user.invite": "Mời người dùng", "user.update": "Sửa người dùng", "member.set": "Gán quyền", "member.remove": "Gỡ quyền",
   "token.create": "Tạo token", "token.revoke": "Thu hồi token",

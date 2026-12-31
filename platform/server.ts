@@ -27,6 +27,7 @@ import {
 } from "./queue";
 import { notifyDone } from "./notify";
 import { boNhom, coKhoaChung, datNhom, nhomCua, taiKhoanGui } from "./bao-nhom";
+import { activeDumps, dumpOf, dumpPath, startDump } from "./db-dump";
 import { adminHtml, envHtml, homeHtml, loginHtml } from "./ui";
 
 // ---------------- Tệp tĩnh ----------------
@@ -72,7 +73,7 @@ const TOOL_PATH = (await toolGit(["rev-parse", "--show-prefix"])).replace(/\/$/,
 const SELF_UPDATE = !PREVIEW && E.SELF_UPDATE !== "0" && !!TOOL_PATH;
 const RUNNING_TREE = SELF_UPDATE ? await toolGit(["rev-parse", `HEAD:${TOOL_PATH}`]) : "";
 let restartPending = false, lastToolFetch = 0;
-const busy = () => busyJobs() + activeChecks().length;
+const busy = () => busyJobs() + activeChecks().length + activeDumps();
 function exitForUpdate() {
   if (lifecycle.exiting) return;
   lifecycle.exiting = true;
@@ -219,6 +220,17 @@ async function envApi(req: Request, url: URL, env: EnvRt, rest: string, u: User,
       const n = nhomCua(target);
       return json({ nhom: n ? { ten: n.ten, link: n.link, nguoi: n.nguoi, luc: n.luc } : null, coKhoa: coKhoaChung(), taiKhoan: taiKhoanGui(), sua: can(u, pid, eid, "manage"), coTheBao: !!env.def.notify });
     }
+    if (rest === "db-dump") {
+      const duocDump = !!env.def.db && can(u, pid, eid, "dump");
+      return json({ duocDump, csdl: duocDump ? env.def.db!.name : null, dump: duocDump ? dumpOf(target) : null });
+    }
+    if (rest === "db-dump/file") {
+      need("dump");
+      const d = dumpOf(target);
+      if (!d || d.id !== q.get("id") || d.status !== "ok") return json({ error: "Tệp dump không còn, bấm Dump DB để tạo lại" }, 404);
+      audit({ userId: u.id, actor: who, action: "db.download", target, detail: { id: d.id, file: d.file, bytes: d.bytes }, ip });
+      return new Response(Bun.file(dumpPath(d)), { headers: { ...SEC, "Content-Type": "application/gzip", "Content-Disposition": `attachment; filename="${d.file}"` } });
+    }
     return json({ error: "Không tìm thấy" }, 404);
   }
   if (req.method !== "POST") return json({ error: "Không hỗ trợ" }, 405);
@@ -292,6 +304,17 @@ async function envApi(req: Request, url: URL, env: EnvRt, rest: string, u: User,
     catch (e: any) { return json({ error: e.message }, 400); }
     audit({ userId: u.id, actor: who, action: "baonhom.set", target, detail: { nhom: n.nhom, ten: n.ten }, ip });
     return json({ ok: true, nhom: { ten: n.ten, link: n.link, nguoi: n.nguoi, luc: n.luc }, choDuyet: n.choDuyet });
+  }
+  if (rest === "db-dump") { // chỉ đọc CSDL nên bản xem trước cũng chạy thật
+    need("dump");
+    if (!env.def.db) return json({ error: "Môi trường này chưa khai CSDL để dump" }, 404);
+    if (restartPending) return json({ error: STALE_MSG }, 503);
+    const { d, started } = startDump(target, env.def.db, who, (d) => {
+      audit({ userId: u.id, actor: who, action: "db.dump.done", target, detail: { id: d.id, status: d.status, bytes: d.bytes, error: d.error }, ok: d.status === "ok" });
+      idle();
+    });
+    if (started) audit({ userId: u.id, actor: who, action: "db.dump", target, detail: { id: d.id, db: env.def.db.name }, ip });
+    return json({ ok: true, dump: d });
   }
   if (rest === "reconcile") {
     need("deploy");
@@ -461,7 +484,7 @@ const server = Bun.serve({
         if (!env) return new Response("Không tìm thấy", { status: 404 });
         if (!can(u, m[1], m[2], "view")) return pageHtml(homeHtml({ ...page, error: `Bạn chưa có quyền xem ${env.def.label} của ${env.p.def.name}.` }), 403);
         if (!p.endsWith("/")) return redirect(p + "/");
-        return pageHtml(envHtml({ ...page, kind: env.adapter.kind, project: env.p.def.name, projectId: env.pid, env: env.eid, envLabel: env.def.label, branch: env.def.branch, logo: env.p.def.logo, services: env.adapter.services }));
+        return pageHtml(envHtml({ ...page, kind: env.adapter.kind, project: env.p.def.name, projectId: env.pid, env: env.eid, envLabel: env.def.label, branch: env.def.branch, logo: env.p.def.logo, site: env.def.site, services: env.adapter.services }));
       }
       return new Response("Không tìm thấy", { status: 404 });
     }

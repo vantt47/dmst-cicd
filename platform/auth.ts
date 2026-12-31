@@ -18,19 +18,19 @@ export type SysRole = "owner" | "admin" | "member";
 export type Role = "viewer" | "tester" | "developer" | "releaser" | "admin";
 export const ROLES: Role[] = ["viewer", "tester", "developer", "releaser", "admin"];
 export const ROLE_LABEL: Record<Role, string> = { viewer: "Viewer", tester: "Tester", developer: "Developer", releaser: "Releaser", admin: "Project Admin" };
-export type Perm = "view" | "logs" | "deploy" | "restart" | "check" | "build" | "bypass" | "manage";
+export type Perm = "view" | "logs" | "deploy" | "restart" | "check" | "build" | "bypass" | "dump" | "manage";
 // Ma trận quyền (docs/de-xuat-nen-tang-cicd.md mục 4.3). Không có quy tắc 2 người (quyết định 23/11/2026).
 export const PERMS: Record<Role, Perm[]> = {
   viewer: ["view"],
   tester: ["view", "logs", "deploy", "restart"],
   developer: ["view", "logs", "deploy", "restart", "check", "build"],
   releaser: ["view", "logs", "deploy", "restart", "check", "build", "bypass"],
-  admin: ["view", "logs", "deploy", "restart", "check", "build", "bypass", "manage"],
+  admin: ["view", "logs", "deploy", "restart", "check", "build", "bypass", "dump", "manage"],
 };
 export const PERM_LABEL: Record<Perm, string> = {
   view: "Xem trạng thái, lịch sử, log job", logs: "Xem log pod/container", deploy: "Deploy thẻ có sẵn (đổi bản)",
   restart: "Khởi động lại service", check: "Chạy kiểm tra (CI)", build: "Build & deploy",
-  bypass: "Bỏ qua chặn CI/Trivy (khẩn cấp)", manage: "Gán quyền trong dự án",
+  bypass: "Bỏ qua chặn CI/Trivy (khẩn cấp)", dump: "Dump CSDL (tải dữ liệu)", manage: "Gán quyền trong dự án",
 };
 
 export type User = { id: number; email: string; name: string | null; display: string | null; picture: string | null; role: SysRole; active: number; created: string; last_login: string | null };

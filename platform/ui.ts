@@ -10,14 +10,14 @@ const head = (title: string, gis = false) => `<!doctype html><html lang="vi"><he
 const previewBar = (o: { preview: boolean }) => o.preview
   ? `<div class="preview-bar">Bản xem trước: chỉ đọc trạng thái thật; chạy kiểm tra, build, deploy, restart chỉ giả lập (ghi lệnh ra log). Trang cũ vẫn là nơi thao tác thật.</div>` : "";
 
-function topbar(o: Page, active: "home" | "admin" | "env", extra = "") {
+function topbar(o: Page, active: "home" | "admin" | "env", extra = "", actions = "") {
   const initial = esc(o.user.trim().split(/\s+/).pop()!.charAt(0).toUpperCase());
   const av = o.picture ? `<img class="avatar" src="${esc(o.picture)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${initial}</span>`;
   return `${previewBar(o)}<header class="topbar">
   <div class="brand"><a href="/" class="brand-link"><img src="/s/logo-thihub.svg" alt=""><span class="brand-app">DMST CI/CD</span></a>${extra}</div>
   <nav class="nav"><a href="/"${active === "home" ? ' class="on"' : ""}>Dự án</a><a href="/admin"${active === "admin" ? ' class="on"' : ""}>${o.canManage ? "Quản trị" : "Token API"}</a></nav>
   <div class="topbar-r">
-    <span id="topbar-extra"></span>
+    ${actions}<span id="topbar-extra"></span>
     <div class="user">${av}<span class="user-name">${esc(o.user)}</span></div>
     <form method="post" action="/logout"><button class="btn btn-ghost btn-sm">Đăng xuất</button></form>
   </div>
@@ -63,11 +63,12 @@ export function adminHtml(o: Page) {
 }
 
 // Trang một dự án × môi trường. Kiểu gitops: giao diện như stg-deploy (web/gitops.js).
-export function envHtml(o: Page & { kind: string; project: string; projectId: string; env: string; envLabel: string; branch: string; logo: string; services: { key: string; label: string }[] }) {
+export function envHtml(o: Page & { kind: string; project: string; projectId: string; env: string; envLabel: string; branch: string; logo: string; site?: string; services: { key: string; label: string }[] }) {
   const base = `/p/${o.projectId}/${o.env}`;
   const crumb = `<span class="brand-sep"></span><img src="/s/${esc(o.logo)}" alt="" class="proj-logo"><span class="brand-app">${esc(o.project)} · ${esc(o.envLabel)}</span><span class="pill" id="role-pill"></span>`;
+  const openSite = o.site ? `<a class="btn btn-sm site-btn" id="open-site" aria-label="Mở web ${esc(o.envLabel.toLowerCase())}" href="${esc(o.site)}" target="_blank" rel="noopener" title="Mở ${esc(o.site)} ở tab mới"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span class="site-btn-t">Mở web ${esc(o.envLabel.toLowerCase())}</span></a>` : "";
   return `${head(`${o.project} ${o.envLabel}`)}<body data-base="${esc(base)}" data-env="${esc(o.env)}">
-${topbar(o, "env", crumb)}
+${topbar(o, "env", crumb, openSite)}
 <main class="layout">
   <div class="col-main">
     <div id="alerts"></div>
@@ -102,5 +103,5 @@ ${topbar(o, "env", crumb)}
       <div id="tab-hist" class="feed" hidden><div class="empty">Đang tải…</div></div>
     </section>
   </aside>
-</main>${dialog}<script src="/s/${esc(o.kind)}.js"></script><script src="/s/logview.js"></script><script src="/s/bao-nhom.js"></script></body></html>`;
+</main>${dialog}<script src="/s/${esc(o.kind)}.js"></script><script src="/s/logview.js"></script><script src="/s/bao-nhom.js"></script><script src="/s/dump-db.js"></script></body></html>`;
 }

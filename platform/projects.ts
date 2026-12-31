@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { E, PUBLIC_HOST, WORK } from "./lib";
 import { Repo } from "./repo";
 import type { CiSpec } from "./ci";
+import type { DbCfg } from "./db-dump";
 import type { DnsoCfg } from "./notify";
 import type { EnvAdapter } from "./adapters/types";
 import { GitopsAdapter, type GitopsCfg } from "./adapters/gitops";
@@ -23,6 +24,7 @@ export type EnvDef = {
   requireCi?: boolean;     // Build phải có CI đạt (mặc định true; bỏ qua chặn vẫn được nếu có quyền)
   autoOpts?: Record<string, boolean>; // tuỳ chọn (adapter.options) cho lượt Build & deploy tự động
   notify?: DnsoCfg;
+  db?: DbCfg;              // CSDL cho nút "Dump DB" (bỏ trống: không có nút)
   // requireCi do phần khởi tạo điền vào cfg từ EnvDef, cấu hình không ghi lại
   deploy: GitopsCfg | Omit<SshComposeCfg, "requireCi"> | Omit<K8sImageCfg, "requireCi"> | Omit<K8sCtrCfg, "requireCi">;
 };
@@ -98,6 +100,7 @@ export const PROJECTS: ProjectDef[] = [
     envs: [
       {
         id: "staging", label: "Staging", branch: "staging", autoDeploy: false, site: "https://sangiaodich.dmst.vn/",
+        db: { via: "k8s", kubeconfig: E.SAN_STG_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "tmdt-data", selector: "cnpg.io/cluster=pg,cnpg.io/instanceRole=primary", container: "postgres", name: "tmdt" }, // CloudNativePG
         notify: {
           duAn: "5-san-tmdt", moiTruong: "staging", trang: "https://sangiaodich.dmst.vn/",
           ok: "Build thành công: bản thử nghiệm đã cập nhật, mời mọi người vào kiểm tra",
@@ -161,6 +164,7 @@ export const PROJECTS: ProjectDef[] = [
     envs: [
       {
         id: "staging", label: "Staging", branch: "staging", autoDeploy: true, site: "https://stg-dmst-dnso.dmst.vn",
+        db: { via: "compose", sshHost: E.DNSO_STG_SSH ?? "DMST_05", remoteDir: "/opt/dnso-staging", service: "postgres", user: "postgres", name: "erp" },
         notify: {
           duAn: "DNSO", moiTruong: "staging", trang: "https://stg-dmst-dnso.dmst.vn",
           ok: "Staging DNSO đã cập nhật bản mới, mời mọi người vào kiểm tra",
@@ -214,6 +218,7 @@ export const PROJECTS: ProjectDef[] = [
     envs: [
       {
         id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://stg-thi-vien-chuc.dmst.vn",
+        db: { via: "k8s", kubeconfig: E.TVC_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "stg-thi-vien-chuc", pod: "db-0", container: "postgres", user: "recruit_uat", name: "recruit_exam_uat" },
         autoOpts: { resetDb: true }, // = AUTO_RESET_DB=1 của tvc-stg: lượt tự động được làm lại CSDL khi schema.sql đổi
         notify: {
           duAn: "Thi viên chức", moiTruong: "staging", trang: "https://stg-thi-vien-chuc.dmst.vn",
@@ -267,6 +272,7 @@ export const PROJECTS: ProjectDef[] = [
     envs: [
       {
         id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://stg-thuy-san.dmst.vn",
+        db: { via: "k8s", kubeconfig: E.THUY_SAN_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "stg-thuy-san", pod: "postgres-0", container: "postgres", user: "seafoods", name: "seafoods" },
         notify: {
           duAn: "Thủy sản", moiTruong: "staging", trang: "https://stg-thuy-san.dmst.vn",
           ok: "Staging Thủy sản đã cập nhật bản mới, mời mọi người vào kiểm tra",
@@ -337,6 +343,7 @@ export const PROJECTS: ProjectDef[] = [
     envs: [
       {
         id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://htpetro.dmst.vn",
+        db: { via: "k8s", kubeconfig: E.XANG_DAU_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "stg-xang-dau", pod: "postgres-0", container: "postgres", user: "htpetro", name: "htpetro" },
         notify: {
           duAn: "HTPetro", moiTruong: "staging", trang: "https://htpetro.dmst.vn",
           ok: "Staging HTPetro đã cập nhật bản mới, mời mọi người vào kiểm tra",
@@ -408,6 +415,7 @@ export const PROJECTS: ProjectDef[] = [
     envs: [
       {
         id: "staging", label: "Staging", branch: "main", autoDeploy: true, site: "https://stg-futuretech.dmst.vn",
+        db: { via: "k8s", kubeconfig: E.FUTURETECH_KUBECONFIG ?? "C:/Users/Admin/.kube/tmdt-staging.yaml", ns: "stg-futuretech", pod: "postgres-0", container: "postgres", user: "futuretech", name: "futuretech" },
         notify: {
           duAn: "FutureTech", moiTruong: "staging", trang: "https://stg-futuretech.dmst.vn",
           ok: "Staging FutureTech đã cập nhật bản mới, mời mọi người vào kiểm tra",
