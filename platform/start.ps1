@@ -2,7 +2,9 @@
 #
 # Mã của trang chạy từ clone riêng WORK\cicd, luôn đặt về origin/main trước mỗi lần chạy server.ts (không chạy mã chưa push
 # của bản checkout đang sửa). Bản xem trước (PREVIEW=1, mặc định) không tự cập nhật trong lúc chạy; mã mới được lấy ở lần
-# khởi động lại kế tiếp (server thoát, đăng nhập lại Windows, hoặc Restart task).
+# khởi động lại kế tiếp (server thoát, đăng nhập lại Windows, hoặc Restart task). Bản chạy thật cập nhật không ngắt trang:
+# giam-sat.ts giữ cổng 8090 và cloudflared, chạy bản server.ts mới song song rồi mới chuyển sang. Riêng khi sửa CHÍNH tệp
+# start.ps1 này thì phải khởi động lại task mới có hiệu lực.
 #
 # Cài lần đầu (hoặc sửa Scheduled Task), từ bất kỳ bản checkout nào của dmst-cicd:
 #   powershell -ExecutionPolicy Bypass -File platform\start.ps1 -Install
@@ -20,8 +22,8 @@ $Work = if ($Live) { "D:\DMST\cicd-work" } else { "D:\DMST\cicd-preview-work" }
 $env:PREVIEW = if ($Live) { "0" } else { "1" }
 $env:WORK_DIR = $Work
 $env:CLOUDFLARED = Join-Path $Work "bin\cloudflared.exe"
-# 8090 trang, 8088 kubectl proxy Sàn staging, 8089 kubectl proxy Thi viên chức staging (platform/projects.ts)
-$Ports = 8090, 8088, 8089
+# 8090 cổng công khai (giam-sat.ts); hai khe server.ts: 8091 + kubectl proxy 8088/8089, 8092 + kubectl proxy 8098/8099
+$Ports = 8090, 8091, 8092, 8088, 8089, 8098, 8099
 $Tool = Join-Path $Work "cicd"
 $Branch = "main"
 $RepoUrl = "git@github-tt47:vantt47/dmst-cicd.git"
@@ -43,7 +45,7 @@ function Update-Tool {
   Log "mã trang: $(git -C $Tool log -1 --format='%h %s' -- platform)"
 }
 
-# Dừng tiến trình còn sót của lần chạy trước (bun server, kubectl proxy theo cổng; cloudflared trong WORK)
+# Dừng tiến trình còn sót của lần chạy trước (giám sát, bun server, kubectl proxy theo cổng; cloudflared trong WORK)
 function Stop-Leftovers {
   Get-NetTCPConnection -LocalPort $Ports -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
   Get-Process cloudflared -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Work\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -64,7 +66,7 @@ if ($Install) {
   exit 0
 }
 
-# Chạy (do Scheduled Task gọi): lấy mã mới, giữ sống tiến trình bun, ghi log, chạy lại khi thoát.
+# Chạy (do Scheduled Task gọi): lấy mã mới, giữ sống giam-sat.ts, ghi log, chạy lại khi thoát.
 $env:GITHUB_CLASSIC_TOKEN = [Environment]::GetEnvironmentVariable("GITHUB_CLASSIC_TOKEN", "User")
 $bun = (Get-Command bun -ErrorAction SilentlyContinue).Source
 if (-not $bun) { $bun = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Oven-sh.Bun*\bun-windows-x64\bun.exe" | Select-Object -First 1 -ExpandProperty FullName }
@@ -74,7 +76,7 @@ while ($true) {
   try { Update-Tool } catch { Log "cập nhật mã lỗi: $($_.Exception.Message)" }
   Stop-Leftovers
   Log "khởi động $Name (PREVIEW=$env:PREVIEW)"
-  $p = Start-Process -FilePath $bun -ArgumentList "server.ts" -WorkingDirectory $AppDir -NoNewWindow -PassThru `
+  $p = Start-Process -FilePath $bun -ArgumentList "giam-sat.ts" -WorkingDirectory $AppDir -NoNewWindow -PassThru `
     -RedirectStandardOutput "$Work\server.out.log" -RedirectStandardError "$Work\server.err.log"
   $p.WaitForExit()
   foreach ($f in "$Work\server.out.log", "$Work\server.err.log") { if (Test-Path $f) { Get-Content -Encoding utf8 $f | Add-Content -Encoding utf8 $log } }

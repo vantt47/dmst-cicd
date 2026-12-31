@@ -2,10 +2,12 @@
 // Chỉ ĐỌC CSDL: chạy pg_dump có sẵn trong container CSDL (đúng phiên bản máy chủ) rồi chuyển về PC qua kubectl exec / ssh.
 // Chạy nền vì Cloudflare cắt yêu cầu quá 100 giây: POST bắt đầu, trang hỏi trạng thái, xong mới tải tệp.
 // kubectl exec có thể đứt giữa chừng mà vẫn thoát mã 0, nên phải giải nén thử và thấy dòng kết thúc của pg_dump mới coi là đủ.
-// Tệp chứa dữ liệu thật của staging: nằm ở WORK/db-dump, tự xoá sau GIU_PHUT phút và mỗi lần server khởi động.
-import { createReadStream, mkdirSync, rmSync } from "node:fs";
+// Tệp chứa dữ liệu thật của staging: nằm ở WORK/db-dump, tự xoá sau GIU_PHUT phút. Lượt đã xong ghi vào kv
+// `dumps` để server thay bản/khởi động lại vẫn tải được.
+import { createReadStream, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createGunzip } from "node:zlib";
+import { kvGet, kvSet } from "./db";
 import { WORK, must, newId, now, shq } from "./lib";
 
 export type DbCfg = { user?: string; name: string } & (
@@ -17,7 +19,6 @@ export type Dump = { id: string; status: "running" | "ok" | "failed"; user: stri
 const DIR = join(WORK, "db-dump");
 const HAN_MS = 20 * 60_000;
 export const GIU_PHUT = 30;
-rmSync(DIR, { recursive: true, force: true });
 mkdirSync(DIR, { recursive: true });
 
 const dumps = new Map<string, Dump>(); // khoá "<dự án>/<môi trường>", chỉ giữ lượt gần nhất
@@ -25,6 +26,13 @@ export const dumpOf = (target: string) => dumps.get(target) ?? null;
 export const dumpPath = (d: Dump) => join(DIR, d.id + ".sql.gz");
 export const activeDumps = () => [...dumps.values()].filter((d) => d.status === "running").length;
 const xoaTep = (d: Dump) => { try { rmSync(dumpPath(d), { force: true }); } catch {} };
+const luu = () => kvSet("dumps", Object.fromEntries([...dumps].filter(([, d]) => d.status === "ok")));
+function henXoa(target: string, d: Dump) {
+  setTimeout(() => { xoaTep(d); if (dumps.get(target) === d) { dumps.delete(target); luu(); } }, Math.max(0, Date.parse(d.ended!) + GIU_PHUT * 60_000 - Date.now()));
+}
+// Khởi động: nhận lại các lượt đã xong còn hạn, xoá tệp còn lại (tệp đang có người tải thì Windows không cho xoá, bỏ qua)
+for (const [t, d] of Object.entries(kvGet<Record<string, Dump>>("dumps") ?? {})) if (existsSync(dumpPath(d))) { dumps.set(t, d); henXoa(t, d); }
+for (const f of readdirSync(DIR)) if (![...dumps.values()].some((d) => f === d.id + ".sql.gz")) { try { rmSync(join(DIR, f), { force: true }); } catch {} }
 
 async function lenh(c: DbCfg): Promise<string[]> {
   const pg = ["pg_dump", "-Z", "6", "--no-owner", "--no-acl", ...(c.user ? ["-U", c.user] : []), "-d", c.name];
@@ -75,7 +83,8 @@ export function startDump(target: string, c: DbCfg, user: string, after: (d: Dum
   dumps.set(target, d);
   chay(c, d).then(() => { d.status = "ok"; }, (e) => { d.status = "failed"; d.error = String(e?.message ?? e); xoaTep(d); }).then(() => {
     d.ended = now();
-    if (d.status === "ok") setTimeout(() => { xoaTep(d); if (dumps.get(target) === d) dumps.delete(target); }, GIU_PHUT * 60_000);
+    luu();
+    if (d.status === "ok") henXoa(target, d);
     after(d);
   }).catch((e) => console.error(`[${target}] dump CSDL:`, e));
   return { d, started: true };

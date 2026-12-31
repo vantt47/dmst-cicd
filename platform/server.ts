@@ -66,16 +66,24 @@ const bad = (msg: string) => { throw new HttpError(400, msg); };
 
 // ---------------- Tự cập nhật mã ----------------
 // Mã chạy thẳng từ clone dmst-cicd (WORK/cicd) theo origin/main; thư mục platform/ trên origin/main khác mã đang chạy thì
-// thoát lúc rảnh để start.ps1 lấy mã mới. Chạy ngoài git (máy dev) hoặc bản xem trước thì không kiểm tra.
+// chuyển sang mã mới lúc rảnh: chạy dưới giam-sat.ts (GIAM_SAT=1) thì nó thay bản không ngắt trang, chạy riêng thì thoát để
+// start.ps1 lấy mã mới. SELF_UPDATE=1 bật cả ở bản xem trước (để thử). Chạy ngoài git (máy dev) hoặc bản xem trước thì không kiểm tra.
 const toolGit = (args: string[]) => run(["git", "-C", import.meta.dir, ...args], { quiet: true }).then((r) => (r.code === 0 ? r.out.trim() : ""), () => "");
 const TOOL_BRANCH = E.TOOL_BRANCH ?? "main";
 const TOOL_PATH = (await toolGit(["rev-parse", "--show-prefix"])).replace(/\/$/, "");
-const SELF_UPDATE = !PREVIEW && E.SELF_UPDATE !== "0" && !!TOOL_PATH;
+const SELF_UPDATE = (E.SELF_UPDATE === "1" || (!PREVIEW && E.SELF_UPDATE !== "0")) && !!TOOL_PATH;
+const GIAM_SAT = E.GIAM_SAT === "1" && !!process.send;
 const RUNNING_TREE = SELF_UPDATE ? await toolGit(["rev-parse", `HEAD:${TOOL_PATH}`]) : "";
 let restartPending = false, lastToolFetch = 0;
-const busy = () => busyJobs() + activeChecks().length + activeDumps();
+let updating = false, draining = false; // đã báo giám sát thay bản; đã nhường, chỉ trả lời nốt
+let remoteTree = "", badTree = "";      // cây mã trên origin/main; cây mã đã thử mà không chạy được (bỏ qua tới commit sau)
+let autoBusy = false;                   // vòng tự kiểm tra (cuối tệp) đang chạy
+let doing = 0;                          // yêu cầu POST/tự deploy đang xử lý, sắp tạo job
+const busy = () => busyJobs() + activeChecks().length + activeDumps() + doing + (autoBusy ? 1 : 0);
+async function tracked<T>(f: () => Promise<T>): Promise<T> { doing++; try { return await f(); } finally { doing--; idle(); } }
 function exitForUpdate() {
-  if (lifecycle.exiting) return;
+  if (lifecycle.exiting || updating) return;
+  if (GIAM_SAT) { updating = true; process.send!({ t: "update", tree: remoteTree }); return; }
   lifecycle.exiting = true;
   console.log(`${now()} dmst-cicd origin/${TOOL_BRANCH} có mã mới, thoát để start.ps1 cập nhật và chạy lại.`);
   for (const p of children) { try { p.kill(); } catch {} }
@@ -87,7 +95,8 @@ async function codeStale() {
   if (!RUNNING_TREE) return false;
   if (Date.now() - lastToolFetch > 30_000) { await toolGit(["fetch", "-q", "--prune", "origin"]); lastToolFetch = Date.now(); }
   const remote = await toolGit(["rev-parse", `origin/${TOOL_BRANCH}:${TOOL_PATH}`]);
-  if (!remote || remote === RUNNING_TREE) return false;
+  if (!remote || remote === RUNNING_TREE || remote === badTree) return false;
+  remoteTree = remote;
   restartPending = true;
   idle();
   return true;
@@ -119,7 +128,7 @@ function startCheck(p: ProjectRt, sha: string, ref: string, subject: string, use
     }
     await p.repo.ensure(log);
     await runCheck(p.def.ci, c, { repo: p.repo.dir, log, changed });
-  }, { after: (c) => autoDeploy(p, c), idle });
+  }, { after: (c) => tracked(() => autoDeploy(p, c)), idle });
   console.log(`${c.created} [${user}] kiểm tra ${p.def.id} ${ref} @ ${sha.slice(0, 7)}`);
   return c;
 }
@@ -436,6 +445,12 @@ const server = Bun.serve({
   hostname: "127.0.0.1", // chỉ cloudflared trên máy này gọi vào
   idleTimeout: 60,
   async fetch(req, srv) {
+    const r = await handle(req, srv);
+    if (draining) r.headers.set("Connection", "close"); // kết nối giữ sẵn chuyển dần sang bản mới
+    return r;
+  },
+});
+async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response> {
     const url = new URL(req.url);
     const p = url.pathname;
     if (p === "/healthz") return new Response("ok");
@@ -497,7 +512,8 @@ const server = Bun.serve({
       if (m) {
         const env = envOf(m[1], m[2]);
         if (!env) return json({ error: "Không có dự án/môi trường này" }, 404);
-        return await envApi(req, url, env, m[3], u, ip);
+        const goi = () => envApi(req, url, env, m[3], u, ip);
+        return await (req.method === "POST" ? tracked(goi) : goi());
       }
       const a = p.match(/^\/api\/([a-z/]+)$/);
       if (a) return await adminApi(req, url, a[1], u, ip, auth!.tokenId);
@@ -510,8 +526,7 @@ const server = Bun.serve({
       console.error(e);
       return json({ error: String(e?.message ?? e) }, 500);
     }
-  },
-});
+}
 
 console.log(`dmst-cicd chạy http://127.0.0.1:${server.port} (${PREVIEW ? "BẢN XEM TRƯỚC: chỉ đọc, thao tác ghi giả lập" : "THẬT"}, https://${PUBLIC_HOST})`);
 for (const p of RT.values()) {
@@ -519,17 +534,16 @@ for (const p of RT.values()) {
   p.repo.ensure((l) => console.log(`[${p.def.id}] ${l}`)).catch((e) => console.error(`[${p.def.id}] chuẩn bị repo lỗi:`, e.message));
   for (const e of p.envs.values()) e.adapter.start();
 }
-// Tunnel Cloudflare ra cicd.dmst.vn (token trong secrets.json của nền tảng). Bản xem trước không mở tunnel.
+// Chạy riêng (không qua giam-sat.ts): tự giữ tunnel Cloudflare ra cicd.dmst.vn (token trong secrets.json của nền tảng). Bản xem trước không mở tunnel.
 const CLOUDFLARED = E.CLOUDFLARED ?? "D:/DMST/stg-deploy-work/bin/cloudflared.exe";
-if (!PREVIEW) keepAlive("cloudflared", () => (secret("TUNNEL_TOKEN") ? [CLOUDFLARED, "tunnel", "--no-autoupdate", "run"] : null), { TUNNEL_TOKEN: secret("TUNNEL_TOKEN") });
-if (SELF_UPDATE) setInterval(() => { codeStale().catch((e) => console.error("Kiểm tra mã mới lỗi:", e.message)); }, 120_000);
+if (!PREVIEW && !GIAM_SAT) keepAlive("cloudflared", () => (secret("TUNNEL_TOKEN") ? [CLOUDFLARED, "tunnel", "--no-autoupdate", "run"] : null), { TUNNEL_TOKEN: secret("TUNNEL_TOKEN") });
+if (SELF_UPDATE) setInterval(() => { codeStale().catch((e) => console.error("Kiểm tra mã mới lỗi:", e.message)); }, Number(E.UPDATE_SEC ?? 120) * 1000);
 
 // ---------------- Tự chạy Kiểm tra (CI) khi có push ----------------
 // Mỗi AUTO_CHECK_SEC giây fetch repo từng dự án; nhánh (theo autoCheck) có commit đầu mới thì xếp một lượt kiểm tra, bỏ
 // lượt tự động cũ còn chờ của cùng nhánh. Đầu nhánh đã thấy lưu trong kv `heads:<dự án>`; lần đầu chỉ ghi mốc. Bản xem
 // trước không tự chạy (trang cũ vẫn chạy, kết quả của nó hiện trên trang này).
 const AUTO_CHECK_SEC = Number(E.AUTO_CHECK_SEC ?? (PREVIEW ? 0 : 60));
-let autoBusy = false;
 async function autoCheck() {
   if (autoBusy || lifecycle.exiting) return;
   autoBusy = true;
@@ -553,6 +567,31 @@ async function autoCheck() {
         kvSet(`heads:${p.def.id}`, Object.fromEntries(Object.entries(heads).map(([n, h]) => [n, h.sha])));
       } catch (e: any) { console.error(`[${p.def.id}] tự kiểm tra khi push lỗi:`, e.message); }
     }
-  } finally { autoBusy = false; }
+  } finally { autoBusy = false; idle(); }
 }
-if (AUTO_CHECK_SEC > 0) { setTimeout(autoCheck, 10_000); setInterval(autoCheck, AUTO_CHECK_SEC * 1000); }
+let active = false;
+function activate() { // chỉ bản đang phục vụ mới tự kiểm tra/tự deploy (lúc thay bản có hai bản cùng chạy)
+  if (active) return;
+  active = true;
+  if (AUTO_CHECK_SEC > 0) { setTimeout(autoCheck, 10_000); setInterval(autoCheck, AUTO_CHECK_SEC * 1000); }
+}
+// Nhường bản mới: không nhận việc nữa, trả lời nốt yêu cầu dở (kể cả tệp đang tải), kết nối giữ sẵn tự đóng sau idleTimeout.
+async function drain() {
+  draining = lifecycle.exiting = true;
+  const start = Date.now();
+  let quiet = Date.now();
+  while (Date.now() - quiet < 75_000 && Date.now() - start < 30 * 60_000) {
+    if (server.pendingRequests > 0) quiet = Date.now();
+    await Bun.sleep(500);
+  }
+  for (const p of children) { try { p.kill(); } catch {} }
+  process.exit(0);
+}
+if (GIAM_SAT) {
+  process.on("message", (m: any) => {
+    if (m?.t === "active") activate();
+    else if (m?.t === "stop") drain();
+    else if (m?.t === "update-failed") { badTree = m.tree; updating = restartPending = false; }
+  });
+  process.on("disconnect", () => { for (const p of children) { try { p.kill(); } catch {} } process.exit(0); }); // giám sát chết
+} else activate();
